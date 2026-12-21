@@ -1,190 +1,125 @@
 ---
 name: dayjs
-description: Day.js date/time library reference — used in 39 A3 files (35 frontend + 4 backend). Parsing, formatting, manipulation, comparison, and relative time
-version: 0.1.0
+description: Day.js 1.11 in A3 — per-file dayjs.extend() plugin convention (no central setup), the plugins A3 actually uses frontend and backend, UTC-day handling for date-only fields, and pointers to the design system timestamp/fromNow helpers for template formatting
+version: 0.2.0
 ---
 
+# Day.js in A3
 
-# Day.js — Complete A3 Reference
-
-Used in 39 A3 files (35 frontend, 4 backend Cloud Functions). Day.js is a lightweight (2KB)
-date/time library with an API compatible with Moment.js. A3 uses Day.js for all date parsing,
-formatting, manipulation, and comparison.
-
-**Import:** `import dayjs from 'dayjs';`
-
----
+`dayjs` 1.11 is a dependency of both the app (~30 files) and `functions/` (a handful of
+utils/triggers). Import it as `import dayjs from 'dayjs';`.
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is the index. Read only the reference file your task needs.
 
 | File | Covers |
 |------|--------|
-| `reference/01-parsing.md` | Parsing |
-| `reference/02-formatting.md` | Formatting |
-| `reference/03-manipulation.md` | Manipulation |
-| `reference/04-comparison.md` | Comparison |
-| `reference/07-utc-and-timezone-handling.md` | UTC and Timezone Handling |
-| `reference/08-plugins-used-in-a3.md` | Plugins Used in A3 |
+| `reference/01-parsing.md` | Parsing input, validation, what date types A3 hands you |
+| `reference/02-formatting.md` | Format tokens and the format strings A3 really uses |
+| `reference/03-manipulation.md` | add/subtract/startOf/endOf, setters, `duration` |
+| `reference/04-comparison.md` | isBefore/isAfter/isSame, `isSameOrBefore`, diff |
+| `reference/07-utc-and-timezone-handling.md` | UTC plugin and A3's UTC-day rule for date-only fields |
 
-## Getters
+## In templates: use the DS helpers, not dayjs
 
-```ts
-const d = dayjs('2024-03-15T10:30:45.123');
+For displaying dates in GTS, use the design-system helpers from the
+`@trusted-american/ember` barrel (both use dayjs internally). The **`taia-design-system`**
+skill documents them. Real usages:
 
-d.year();          // 2024
-d.month();         // 2 (0-indexed! March = 2)
-d.date();          // 15 (day of month)
-d.day();           // 5 (day of week, 0=Sunday, 5=Friday)
-d.hour();          // 10
-d.minute();        // 30
-d.second();        // 45
-d.millisecond();   // 123
+```gts
+import type { TOC } from '@ember/component/template-only';
+import { fromNow, timestamp } from '@trusted-american/ember';
+import type EnrollmentModel from 'a3/models/enrollment';
 
-// Conversion
-d.toDate();        // JavaScript Date object
-d.toJSON();        // "2024-03-15T10:30:45.123Z"
-d.toISOString();   // "2024-03-15T10:30:45.123Z"
-d.valueOf();       // 1710498645123 (Unix timestamp in ms)
-d.unix();          // 1710498645 (Unix timestamp in seconds)
+const EnrollmentDates: TOC<{ Args: { enrollment: EnrollmentModel } }> = <template>
+  {{timestamp @enrollment.createdAt format="date"}}
+  {{timestamp @enrollment.effectiveAt utc=true format="numberDate"}}
+  {{fromNow @enrollment.createdAt}}
+</template>;
+
+export default EnrollmentDates;
 ```
 
-**Month 0-indexing reminder:** This is a constant source of bugs. `dayjs().month()` returns
-0 for January, 11 for December. Use `dayjs().format('M')` for 1-indexed month number.
+`timestamp` formats: `date` (`MMM D, YYYY`), `time` (`h:mm A`), `numberDate`
+(`MM/DD/YYYY`), `year`, `full`. With no format you get "Today/Yesterday/Tomorrow at
+h:mm A", or else `MMM D, YYYY at h:mm A`. Pass `utc=true` for date-only fields.
 
----
-## Relative Time Display
+`timestamp` is also a plain function you can call in TS (`import { timestamp } from
+'@trusted-american/ember'`, e.g. `app/models/enrollment.ts`). Reach for raw dayjs only for
+date math, building ranges, or chart buckets.
 
-Requires `relativeTime` plugin (used in A3):
+## No central setup: extend plugins in the file that uses them
+
+A3 has **no** dayjs initializer or shared setup module. Files that call a plugin method
+import and extend the plugin themselves, at module scope:
 
 ```ts
 import dayjs from 'dayjs';
-import relativeTime from 'dayjs/plugin/relativeTime';
-dayjs.extend(relativeTime);
+import quarterOfYear from 'dayjs/plugin/quarterOfYear';
 
-dayjs('2024-03-15').fromNow();              // "3 months ago" (example)
-dayjs('2024-03-15').from(dayjs('2024-03-20')); // "5 days ago"
-dayjs('2024-03-15').toNow();                // "in 3 months" (example)
-dayjs('2024-03-15').to(dayjs('2024-03-20'));   // "in 5 days"
+dayjs.extend(quarterOfYear);
 ```
 
-**Relative time thresholds (defaults):**
+(`app/components/date-range-filter.gts`). `dayjs.extend` mutates the global instance, so a
+plugin extended in one module often "works" elsewhere by accident. A few files depend on
+that: `app/components/editors/enrollment.gts` and
+`app/templates/admin/enrollments/enrollment/index.gts` call `.utc()`, and
+`app/components/viewers/user.gts` calls `dayjs.weekdays()`, without extending. Don't copy
+them. The behavior depends on module load order (route splitting, isolated tests), so
+always extend in your own file. Extending twice is harmless.
 
-| Range | Output |
-|-------|--------|
-| 0 - 44 seconds | "a few seconds ago" |
-| 45 - 89 seconds | "a minute ago" |
-| 90s - 44 minutes | "X minutes ago" |
-| 45 - 89 minutes | "an hour ago" |
-| 90m - 21 hours | "X hours ago" |
-| 22 - 35 hours | "a day ago" |
-| 36h - 25 days | "X days ago" |
-| 26 - 45 days | "a month ago" |
-| 46d - 10 months | "X months ago" |
-| 11 - 17 months | "a year ago" |
-| 18+ months | "X years ago" |
-
-**A3 pattern — activity timestamps:**
-```ts
-// In a component
-get timeAgo(): string {
-  const date = this.args.activity.createdAt?.toDate();
-  if (!date) return '';
-  return dayjs(date).fromNow(); // "2 hours ago", "3 days ago", etc.
-}
-```
-
----
-## Dayjs in Cloud Functions (Backend)
-
-In A3 Cloud Functions, Day.js is used for:
-
-1. **Scheduling logic** — determining if a scheduled task should run
-2. **Date calculations** — computing pay periods, leave balances
-3. **Formatting for emails** — human-readable dates in notification emails
-4. **Firestore queries** — building date range filters
+In `functions/` (ESM, `moduleResolution: nodenext`) plugin imports need the `.js` suffix:
 
 ```ts
-// functions/src/utils/date-helpers.ts
 import dayjs from 'dayjs';
-import utc from 'dayjs/plugin/utc';
-import { Timestamp } from 'firebase-admin/firestore';
+import utc from 'dayjs/plugin/utc.js';
 
 dayjs.extend(utc);
-
-export function timestampToDayjs(ts: Timestamp): dayjs.Dayjs {
-  return dayjs(ts.toDate());
-}
-
-export function dayjsToTimestamp(d: dayjs.Dayjs): Timestamp {
-  return Timestamp.fromDate(d.toDate());
-}
-
-export function getCurrentPayPeriodRange(): { start: Timestamp; end: Timestamp } {
-  const now = dayjs.utc();
-  const dayOfMonth = now.date();
-
-  let start: dayjs.Dayjs;
-  let end: dayjs.Dayjs;
-
-  if (dayOfMonth <= 15) {
-    start = now.startOf('month');
-    end = now.date(15).endOf('day');
-  } else {
-    start = now.date(16).startOf('day');
-    end = now.endOf('month');
-  }
-
-  return {
-    start: Timestamp.fromDate(start.toDate()),
-    end: Timestamp.fromDate(end.toDate()),
-  };
-}
 ```
 
----
-## Common Mistakes
+(`functions/src/utils/timestamp.ts`)
 
-1. **Mutability assumption:** Day.js objects are IMMUTABLE. Every method returns a NEW instance.
-   ```ts
-   const d = dayjs('2024-03-15');
-   d.add(1, 'day'); // d is STILL March 15!
-   const tomorrow = d.add(1, 'day'); // tomorrow is March 16
-   ```
+## Plugins A3 actually extends
 
-2. **Month 0-indexing:** `dayjs().month(2)` is March, not February.
+| Plugin | Where |
+|---|---|
+| `utc` | `app/components/affiliation-picker.gts`, `app/models/enrollment.ts`, `app/models/statement.ts`, `functions/src/utils/timestamp.ts` |
+| `duration` | `app/models/enrollment.ts` (`dayjs.duration(end.diff(start))` → `"Xd Yh Zm"`) |
+| `relativeTime` | `app/components/user-icon.gts` (`dayjs(updatedAt).fromNow(true)`) |
+| `localeData` | `app/components/charts/enrollment-heatmap.gts` (`dayjs.weekdays()`), `app/models/statement.ts`, `functions/src/firestore/statements/write.ts` |
+| `isoWeek` | `app/components/charts/enrollment-heatmap.gts` |
+| `isSameOrBefore` | `app/components/charts/enrollment-today.gts` |
+| `quarterOfYear` | `app/components/date-range-filter.gts` |
+| `weekday` | `app/components/editors/user.gts`, `app/components/weekly-hours.gts` |
 
-3. **Forgetting plugins:** `dayjs().fromNow()` throws if `relativeTime` is not extended.
+Inside the design system (not A3 code): `timestamp` extends `isToday`, `isTomorrow`,
+`isYesterday`, `utc`; `fromNow` extends `relativeTime` + `updateLocale` and **calls
+`dayjs.updateLocale('en', { relativeTime })` every time it runs**. So the global `en`
+relative-time strings can change under raw `.fromNow()` calls elsewhere in the app.
+Prefer the helper for relative times.
 
-4. **Comparing with `===`:** Day.js instances are objects; use `.isSame()`, `.isBefore()`,
-   `.isAfter()`, not `===` or `==`.
+Not used anywhere in A3: `customParseFormat`, `timezone`, `isBetween`, `isSameOrAfter`,
+`weekOfYear`, `advancedFormat`. Adding one is fine; extend it in the file that uses it.
 
-5. **Firestore Timestamp confusion:** Firestore Timestamps are NOT Day.js objects or JS Dates.
-   Always convert with `.toDate()` first.
+## Date types you'll receive
 
-6. **Timezone ignorance:** `dayjs('2024-03-15')` parses as LOCAL time. Use `dayjs.utc()` for
-   UTC, or `dayjs.tz()` for specific timezone.
+- **Frontend models:** `timestamp`/`null-timestamp` attrs are already JS `Date`s (the
+  transforms in `app/transforms/` call `Timestamp.toDate()`). Pass them straight to
+  `dayjs(date)`, with no `.toDate()`.
+- **Cloud Functions:** Admin SDK `Timestamp`s must be converted first:
+  `dayjs(license.expireAt.toDate())` (`functions/src/utils/license-status.ts`).
+- **Date-only fields** (effective dates, birth dates, imported log dates) are stored as UTC
+  midnight. Display and compare them by **UTC day** (`utc=true` in `timestamp`,
+  `dayjs(date).utc()` in code), or users west of UTC see the previous day. See
+  `reference/07-utc-and-timezone-handling.md`.
 
-7. **Invalid date propagation:** Operations on invalid dates return invalid dates silently.
-   Always check `.isValid()` after parsing user input.
+## Common mistakes
 
----
-## TypeScript Types
-
-```ts
-import dayjs, { Dayjs, ManipulateType, OpUnitType, UnitType } from 'dayjs';
-
-// Function parameter type
-function formatDate(date: Dayjs): string { ... }
-
-// Nullable pattern common in A3
-function safeFormat(date: Dayjs | null): string {
-  return date?.isValid() ? date.format('MMM D, YYYY') : 'N/A';
-}
-
-// Return type
-function parseDate(input: unknown): Dayjs | null { ... }
-```
+1. Day.js objects are **immutable**. `d.add(1, 'day')` returns a new instance.
+2. `.month()` is **0-indexed** (January = 0).
+3. Calling a plugin method (`.fromNow()`, `.utc()`, `dayjs.duration()`) in a file that
+   didn't `dayjs.extend` the plugin.
+4. Comparing instances with `===`. Use `isSame`/`isBefore`/`isAfter`.
+5. Formatting a date-only field in local time (off-by-one day). Use UTC.
+6. Writing `dayjs(x).format(...)` in a template helper when `timestamp` already covers it.

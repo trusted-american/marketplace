@@ -1,5 +1,5 @@
 ---
-description: Standalone QUnit test specialist — create acceptance, integration, and unit tests for A3
+description: Standalone A3 test specialist — create QUnit acceptance, integration, and unit tests, and mocha Cloud Functions / Firestore rules tests
 argument-hint: <test-description-or-question>
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Agent
 ---
@@ -18,29 +18,42 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 ## Behavior
 
 1. **Understand the request**: New tests, improve coverage, or testing advice
-2. **Read the code being tested**: Understand what needs test coverage
-3. **Investigate A3**: Read similar test files for conventions
+2. **Read the code being tested**: its `data-test-*` hooks, ability getters, route URL, or function export
+3. **Investigate A3**: Read the sibling test at the mirrored path (`tests/…` or `functions/src/tests/…`) and
+   the helpers in `tests/helpers/` before writing new ones
 4. **Ask clarifying questions**:
-   - What type of test? (acceptance, integration, unit)
+   - What type of test? (acceptance, integration, unit, functions, rules)
    - What specific scenarios to cover?
-   - Are there permission edge cases?
-   - What data-test-* selectors exist on the components?
+   - Which personas matter? (admin with the permission flag, admin without it, non-admin agent)
+   - What data must be seeded, and does an existing helper seed it?
 5. **Spawn test-writer agent** with full context
-6. **Self-review**: Check test completeness and conventions
-7. **Deliver**: Present test code to user
+6. **Self-review**: Check test completeness and conventions (`templates/qunit-test.md`, `qunit-testing` skill)
+7. **Deliver**: Present the test code and say which CI job runs it
 
 ## Test Type Guide
 
-| If testing... | Use this test type |
-|--------------|-------------------|
-| Full user flow (visit page, interact, verify) | Acceptance |
-| Component rendering and interaction | Integration |
-| Model computed properties | Unit |
-| Ability permissions | Unit |
-| Service logic | Unit |
-| Utility functions | Unit |
-| Route model hooks | Unit |
-| Serializer transforms | Unit |
+| If testing... | Test type | File |
+|--------------|-----------|------|
+| Full user flow (visit page, interact, verify) | Acceptance | `tests/acceptance/<route path>-test.ts` |
+| Who may open a page | Acceptance (`… \| access` module) | same file |
+| Component rendering and interaction | Integration | `tests/integration/components/<path>-test.gts` |
+| Model validation and getters | Unit | `tests/unit/models/<name>-test.ts` |
+| Ability permissions (per persona) | Unit | `tests/unit/abilities/<name>-test.ts` |
+| Service / utility logic | Unit | `tests/unit/{services,utils}/<name>-test.ts` |
+| Route hooks / serializers / transforms | Unit | `tests/unit/{routes,serializers,transforms}/…` |
+| Firestore trigger, callable, scheduled function | Functions (mocha) | `functions/src/tests/{firestore,https,pubsub}/…-test.ts` + import in `functions/src/tests/index.ts` |
+| `firestore.rules` | Rules (mocha) | `functions/src/tests/rules/<collection>-test.ts` + import in `index.ts` |
+
+## Which CI job runs it
+
+| Test | Job |
+|------|-----|
+| `Unit \| …`, `Integration \| …` | Test (unit + integration) |
+| `Acceptance \| tma…` | Test (tma (acceptance)) |
+| `Acceptance \| admin…` | Test (admin (acceptance)) |
+| `Acceptance \| authenticated…` | Test (agent (acceptance)) |
+| any other `Acceptance \| …` | Test (other (acceptance)) |
+| `functions/src/tests/**` | Test (Functions) |
 
 ## Context Discipline
 
@@ -54,8 +67,9 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `pnpm test*`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view --log-failed`). Never verify locally.

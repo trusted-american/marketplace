@@ -1,90 +1,59 @@
 ## @ember/service
 
-### `service` — Service Injection Decorator
+### `service` — injection
 
-**Import:** `import { service } from '@ember/service';` (Ember 4.x+)
-**Legacy import:** `import { inject as service } from '@ember/service';` (Ember 3.x)
+`import { service } from '@ember/service';`
 
-**What it does:** Injects a singleton service instance into a component, route, controller,
-or other service. The service is lazily instantiated on first access.
-
-**JavaScript signature:**
 ```ts
-class MyComponent extends Component {
-  @service declare router: RouterService;
-  @service declare store: StoreService;
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-}
-```
-
-**Key details:**
-- Without arguments, the service name is derived from the property name (camelCase to dash-case).
-- With a string argument, that explicit service name is used.
-- The `declare` keyword tells TypeScript the property exists but is not initialized in the
-  constructor (Ember's DI handles it).
-
-**Most commonly injected services in A3:**
-
-| Service | Usage | Import |
-|---------|-------|--------|
-| `store` | Ember Data / Warp Drive model operations | Built-in |
-| `router` | Navigation, URL reading | `@ember/routing` |
-| `session` | Auth state, current user, permissions | Custom |
-| `flash-messages` | Toast notifications | `ember-cli-flash` |
-| `intl` | Internationalization strings | `ember-intl` |
-| `firestore` | Cloud Firestore adapter service | Custom |
-| `intercom` | Intercom chat integration | Custom |
-| `current-user` | Resolved user model with permissions | Custom |
-| `algolia` | Search service | Custom |
-
-**A3 service injection patterns:**
-
-Typical component with multiple services:
-```gts
-import Component from '@glimmer/component';
-import { service } from '@ember/service';
-import { action } from '@ember/object';
 import type RouterService from '@ember/routing/router-service';
-import type SessionService from 'a3/services/session';
-import type FlashMessageService from 'ember-cli-flash/services/flash-messages';
-
-export default class EmployeeActions extends Component {
-  @service declare router: RouterService;
-  @service declare session: SessionService;
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-
-  @action
-  async deleteEmployee() {
-    if (!this.session.hasPermission('employees.delete')) {
-      this.flashMessages.danger('You do not have permission to delete employees.');
-      return;
-    }
-    // ... deletion logic
-    this.router.transitionTo('employees.index');
-  }
-}
-```
-
-Service-to-service injection:
-```ts
-// app/services/notification-manager.ts
-import Service from '@ember/service';
 import { service } from '@ember/service';
+import type CurrentUser from 'a3/services/current-user';
+import type Store from 'a3/services/store';
+import type Abilities from 'ember-can/services/abilities';
+import type FlashMessages from 'ember-cli-flash/services/flash-messages';
+import { type IntlService as Intl } from 'ember-intl';
 
-export default class NotificationManager extends Service {
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-  @service declare intl: IntlService;
+@service declare router: RouterService;
+@service declare store: Store;
+@service declare currentUser: CurrentUser;     // → service:current-user
+@service declare flashMessages: FlashMessages; // → service:flash-messages
+@service declare intl: Intl;
+@service declare abilities: Abilities;
+```
 
-  success(translationKey: string) {
-    this.flashMessages.success(this.intl.t(translationKey));
+- The camelCase property maps to the dasherized service name. Pass a name only when the
+  property differs: `@service('search') declare searchService: Search;`.
+- `declare` is required (otherwise the field shadows the injection).
+- Template-only components can't inject — make the component a class or pass data as args.
+
+### Services that exist in A3
+
+`store`, `session`, `current-user`, `search`, `analytics`, `app-update`, `chart-theme`,
+`client-merges`, `remediation-enrollments`, `open-ticket-count`, `recent-records`, `pdf`,
+`csv`, `xlsx`, `tma-groups`, `tma-purl-recipients`, `tma-membership-coverage`,
+`tma-workbench-request`, `tma-admin-counts` (all in `app/services/`), plus `router`, `intl`,
+`abilities`, `flash-messages` from Ember and addons. There is no `firestore`, `algolia`,
+`intercom`, `notifications`, or `permissions` service, and no `session.hasPermission` —
+permissions are abilities (`this.abilities.can('create client')`).
+
+### A service of your own
+
+```ts
+// app/services/chart-theme.ts
+import Service from '@ember/service';
+import type { Theme } from '@trusted-american/ember/helpers/theme';
+import localStorage from 'ember-local-storage-decorator';
+
+export default class ChartThemeService extends Service {
+  @localStorage theme: Theme = 'light';
+}
+
+declare module '@ember/service' {
+  interface Registry {
+    'chart-theme': ChartThemeService;
   }
 }
 ```
 
-**Common mistakes:**
-- Injecting services in template-only components — services require a class-backed component.
-- Misspelling service names — this produces a runtime error, not a build error.
-- Using `@service` in utility functions — services are only available in Ember's DI container
-  (components, routes, controllers, other services).
-
----
+Services calling `onCall` Cloud Functions wrap `httpsCallable(getFunctions(), name)` in a
+private helper — see `app/services/tma-groups.ts`.

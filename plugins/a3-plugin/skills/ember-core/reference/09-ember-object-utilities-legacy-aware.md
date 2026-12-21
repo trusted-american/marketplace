@@ -1,8 +1,7 @@
 ## 9. @ember/object Utilities (Legacy-aware)
 
-These exist in the codebase (457+ usages of `@ember/service`, 192 of
-`@ember/object`). New code should avoid legacy patterns, but understanding
-them is essential for maintaining existing code.
+`@ember/object` is imported in ~200 A3 files, almost always for `action` (and `get` in
+`app/controllers/-paginated.ts`). New code should avoid the legacy patterns below.
 
 ### 9.1 `get` and `set` (Legacy)
 
@@ -82,11 +81,18 @@ export default class LegacyThing extends EmberObject {
 ```typescript
 import { action } from '@ember/object';
 
-// Binds `this` context. Essential for event handlers passed as callbacks.
+// Binds `this`. In A3, use it when another decorator is stacked on the method —
+// plain handlers are arrow-function fields instead.
 @action
-handleClick(event: MouseEvent): void {
-  // `this` is guaranteed to be the class instance
+@notify(tKey('models.agency.actions.save.success'), tKey('models.agency.actions.save.error'))
+async save(agency: AgencyModel) {
+  await agency.save();
 }
+
+// plain handler
+handleClick = (event: MouseEvent) => {
+  event.preventDefault();
+};
 ```
 
 ---

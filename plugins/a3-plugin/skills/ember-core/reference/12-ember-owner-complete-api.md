@@ -21,7 +21,7 @@ export default class MyComponent extends Component {
 **Common use cases:**
 - Looking up services dynamically (name determined at runtime)
 - Passing ownership to manually created objects
-- Working with factories in initializers
+- Looking up services from non-DI code such as decorators (`a3/utils/form-decorators.ts`)
 
 ```typescript
 // Dynamic service lookup

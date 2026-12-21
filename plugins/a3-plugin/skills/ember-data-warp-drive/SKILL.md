@@ -1,172 +1,163 @@
 ---
 name: ember-data-warp-drive
-description: Deep WarpDrive (next-gen Ember Data) reference — Store, models, adapters, serializers, relationships, caching, pagination, and A3-specific data layer patterns
-version: 0.1.0
+description: A3's WarpDrive 5.8 data layer — useLegacyStore store service, store.request with @warp-drive/legacy/compat/builders (findRecord, query with Firestore filter/buildReference, findAll), getCount/getSum, BaseModel/FileModel/NoteModel and the [Type] brand, adapter/serializer hierarchy (Firestore, Functions REST, Stripe, Ritter), transforms, cursor pagination, <Await>
+version: 0.2.0
 ---
 
-
-# WarpDrive / Ember Data Reference
+# WarpDrive / Ember Data in A3
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is an **index** plus the facts every data-layer change needs. Detail lives in
+`reference/`; read only the file your task needs.
 
 | File | Covers |
 |------|--------|
-| `reference/02-store-service-exhaustive-api.md` | Store Service — Exhaustive API |
-| `reference/03-record-lifecycle-states.md` | Record Lifecycle States |
-| `reference/04-record-operations-complete-reference.md` | Record Operations — Complete Reference |
-| `reference/05-relationships-deep-dive.md` | Relationships — Deep Dive |
-| `reference/06-recordarray-and-adapterpopulatedrecordarray.md` | RecordArray and AdapterPopulatedRecordArray |
-| `reference/07-adapter-api-full-reference.md` | Adapter API — Full Reference |
-| `reference/08-serializer-api-full-reference.md` | Serializer API — Full Reference |
-| `reference/09-transform-api.md` | Transform API |
-| `reference/10-warpdrive-specific-apis.md` | WarpDrive-Specific APIs |
-| `reference/11-error-handling.md` | Error Handling |
-| `reference/12-model-inheritance-patterns.md` | Model Inheritance Patterns |
-| `reference/14-how-findrecord-vs-query-vs-peekrecord-interact-w.md` | How findRecord vs query vs peekRecord Interact with the Cache |
-| `reference/15-model-definition-comprehensive.md` | Model Definition — Comprehensive |
-| `reference/18-firestore-specific-patterns.md` | Firestore-Specific Patterns |
+| `reference/01-store-and-requests.md` | Store service, `store.request` + builders, query-object keys, create/save/delete, `getCount`/`getSum`, Functions/WordPress builders, `<Await>`, errors |
+| `reference/02-models.md` | Base classes (`BaseModel`, `FileModel`, `NoteModel`, plain `Model`), attrs, relationships, hasMany `filter`/`buildReference`, `[Type]` brand, IDs, lifecycle flags |
+| `reference/03-adapters-serializers-transforms.md` | Real adapter and serializer hierarchy, per-model `attrs`, the 5 transforms (`null-timestamp`) |
+| `reference/04-pagination.md` | `PaginatedRoute` / `PaginatedController`, cursor paging, `meta.hasMore` |
 
-## Overview
+Firestore-specific behaviour (collection names, write path, hasMany resolution, query
+constraints) is in the `ember-cloud-firestore` skill. Validation is in `ember-model-validator`.
+Who may read/write a collection is in `firestore-rules` and `auth-permissions`.
 
-A3 uses WarpDrive, the next generation of Ember Data. With 823+ file imports, this is the single most-used package in the A3 codebase. It provides the entire data layer: identity map, caching, request lifecycle, relationships, serialization, and reactivity.
+## Installed packages (A3 `package.json`)
 
-Key packages:
-- `@warp-drive/core` — Core primitives (identifiers, request management, cache)
-- `@warp-drive/ember` — Ember integration (`<Request>` component, reactive documents)
-- `@warp-drive/json-api` — JSON:API cache implementation
-- `@warp-drive/legacy` — Legacy compatibility layer for classic Ember Data APIs
-- `@warp-drive/utilities` — Utility functions
-- `@ember-data/adapter` — Adapter interface (how data reaches the persistence layer)
-- `@ember-data/serializer` — Serializer interface (how raw payloads become normalized records)
-- `@ember-data/model` — Model class, `@attr`, `@belongsTo`, `@hasMany`
-- `@ember-data/graph` — Relationship graph (tracks all relationship state)
-- `@ember-data/store` — The Store service itself
+| Package | Version | Used for |
+|---|---|---|
+| `@warp-drive/core` | ~5.8 | types (`Type` symbol, `TypeFromInstance`), `LegacyQueryArray` (`@warp-drive/core/reactive`), `Handler` |
+| `@warp-drive/legacy` | ~5.8 | `useLegacyStore`, `Model`/`attr`/`belongsTo`/`hasMany` (`@warp-drive/legacy/model`), compat builders, adapters, serializers, transforms |
+| `@warp-drive/ember` | ~5.8 | `<Await>` |
+| `@warp-drive/json-api` | ~5.8 | `JSONAPICache` |
+| `@warp-drive/utilities` | ~5.8 | JSON:API builders behind `a3/builders/functions.ts`, `setBuildURLConfig` |
+| `ember-cloud-firestore-adapter` | 4.3.2 | Firestore adapter/serializer (`*-modular`) |
 
----
-## Embedded Records
+`@ember-data/model` and `@ember-data/store` are **not installed**. `@ember-data/adapter`,
+`/serializer` and `/graph` (~5.8) are in `package.json` because the Firestore addon imports
+them; app code never imports `@ember-data/*` — use the `@warp-drive/legacy/*` paths.
 
-When a Firestore document contains nested maps that you want to treat as their own model, you can use embedded records via the serializer.
+## The store (`app/services/store.ts`)
 
-### EmbeddedRecordsMixin
+```ts
+const Store = useLegacyStore({
+  linksMode: false,
+  cache: JSONAPICache,
+  handlers: [LegacyNetworkHandler, WordPress, Auth],
+  schemas: [AlgoliaApiKeySchema],
+});
 
-```typescript
-import RESTSerializer from '@ember-data/serializer/rest';
-import EmbeddedRecordsMixin from '@ember-data/serializer/rest';
+type Store = InstanceType<typeof Store>;
 
-export default class OrderSerializer extends RESTSerializer.extend(EmbeddedRecordsMixin) {
-  attrs = {
-    lineItems: { embedded: 'always' },  // Always serialize/deserialize as embedded
-    shippingAddress: { embedded: 'always' },
-  };
+export default class _Store extends Store {
+  // getCount<T>(type: TypeFromInstance<T>,
+  //   withConstraints: (db: Firestore) => QueryConstraint[]): Promise<number>
+  // getSum<T>(type: TypeFromInstance<T>, property: keyof T & string,
+  //   withConstraints?: (db: Firestore) => QueryConstraint[]): Promise<number>
 }
 ```
 
-Modes:
-- `{ embedded: 'always' }` — Embedded in both directions (serialize and deserialize).
-- `{ serialize: 'records', deserialize: 'records' }` — Explicit per-direction.
-- `{ serialize: 'ids', deserialize: 'records' }` — Deserialize as embedded but serialize only IDs.
+Inject it as `@service declare store: Store;` with `import type Store from 'a3/services/store';`.
 
-### A3 Pattern for Firestore Maps
+## Loading data — always `store.request` + a builder
 
-Since Firestore documents can contain nested maps, A3 often uses raw `@attr()` (untyped) for simple embedded data rather than full embedded records:
+The legacy `store.findRecord/query/findAll/queryRecord` methods are not used anywhere in
+`app/`. Every load goes through a builder and destructures `content`:
 
-```typescript
-export default class Enrollment extends BaseModel {
-  // Simple nested object — not a separate model
-  @attr() declare address: { street: string; city: string; state: string; zip: string };
+```ts
+import { findRecord, query as _query } from '@warp-drive/legacy/compat/builders';
+import { type Query, orderBy, query } from 'firebase/firestore';
 
-  // Array of objects
-  @attr() declare dependents: Array<{ name: string; relationship: string; dob: string }>;
+const { content: statement } = await this.store.request(
+  findRecord<StatementModel>('statement', statement_id),
+);
+
+const { content: states } = await this.store.request(
+  _query<StateModel>('state', {
+    filter: (ref: Query) => query(ref, orderBy('name')),
+  }),
+);
+```
+
+`query` is imported as `_query` because Firebase's `query` is needed in the same file.
+`filter` and `buildReference` are **functions over the Firestore modular API**, placed
+directly on the query object — there is no object-style `filter: { … }`, no `sort`, no
+`page`. Details: `reference/01-store-and-requests.md`.
+
+## Model essentials
+
+```ts
+import type { Type } from '@warp-drive/core/types/symbols';
+import { type AsyncBelongsTo, belongsTo } from '@warp-drive/legacy/model';
+import type ClientModel from './client';
+import NoteModel from './note';
+
+export default class ClientNoteModel extends NoteModel {
+  @belongsTo<ClientModel>('client', { async: true, inverse: 'notes' })
+  declare client: AsyncBelongsTo<ClientModel>;
+
+  declare [Type]: 'client-note';
 }
 ```
 
-For complex nested structures that need their own identity and relationships, use a Firestore subcollection instead of embedded records.
+- Firestore-backed models extend `BaseModel` (`./base`), or `FileModel` / `NoteModel` for
+  attachments and notes. `BaseModel` extends `./-model`, which applies `@modelValidator`.
+- Every relationship is `async: true`; `inverse` is the **camelCase property name** on the
+  other model (`'notes'`, `'paymentIntent'`) or `null`.
+- `declare [Type]: '<model-name>'` makes `findRecord<T>('name', …)` type-check.
+- IDs are `<first 4 chars of model name>_<Firestore auto-id>` (`clie_…`), generated by
+  `app/adapters/application.ts`.
 
----
-## Adapters — A3 Configuration
+Details: `reference/02-models.md`.
 
-### CloudFirestoreAdapter (Default)
+## Adapter / serializer hierarchy (summary)
 
-```typescript
-// app/adapters/application.ts
-import CloudFirestoreAdapter from 'ember-cloud-firestore-adapter/adapters/cloud-firestore';
+| Data source | Adapter | Serializer |
+|---|---|---|
+| Firestore (default) | `ApplicationAdapter` → `CloudFirestoreAdapter` (`…/cloud-firestore-modular`) | `ApplicationSerializer` → `CloudFirestoreSerializer` |
+| Cloud Functions REST | `FirebaseAdapter` → `RESTAdapter` (`@warp-drive/legacy/adapter/rest`) | `FirebaseSerializer` → `JSONAPISerializer` |
+| Stripe via Functions | `StripeAdapter` → `FirebaseAdapter`; per-model files in `app/adapters/stripe/` | `StripeSerializer` → `JSONSerializer.extend(EmbeddedRecordsMixin)` |
+| Mailgun / PandaDoc via Functions | `MailgunAdapter`, `PandadocAdapter` → `FirebaseAdapter` | `MailgunSerializer`, `PandadocSerializer` → `FirebaseSerializer` |
+| Third-party REST, direct | `RitterAdapter`, `contact-center-compliance/scrub` → `RESTAdapter` | `RitterSerializer` → `JSONSerializer` |
 
-export default class ApplicationAdapter extends CloudFirestoreAdapter {
-  // Custom ID generation: modelName_uuid
-  generateIdForRecord(store: Store, type: string): string {
-    return `${type}_${crypto.randomUUID()}`;
-  }
+New Firestore models almost never need their own adapter or serializer. Details:
+`reference/03-adapters-serializers-transforms.md`.
 
-  // Pagination: fetch n+1 to determine hasMore
-  // This is a key A3 pattern — asks for 1 extra record to know
-  // if there are more pages without a separate count query
-}
-```
+## Transforms (`app/transforms/`)
 
-### Firebase REST Adapter
+`boolean`, `date`, `number`, `string` (re-exports from `@warp-drive/legacy/serializer/transform`)
+and `null-timestamp`. `null-timestamp` deserializes Firestore `Timestamp` to `Date` and
+serializes `undefined` to `serverTimestamp()` (a `Date` or `null` is kept). `BaseModel.save()`
+sets `createdAt`/`modifiedAt` to `undefined` so they are written as server timestamps, which
+is what the rules' `baseCreate()` / `baseUpdate()` require.
 
-```typescript
-// app/adapters/firebase.ts
-import RESTAdapter from '@ember-data/adapter/rest';
+## Pagination
 
-export default class FirebaseAdapter extends RESTAdapter {
-  // Calls Cloud Functions HTTP endpoints
-  // Used by: stripe, mailgun, pandadoc, etc.
-}
-```
+List routes extend `PaginatedRoute` (`app/routes/-paginated.ts`) and controllers extend
+`PaginatedController` (`app/controllers/-paginated.ts`): cursor-based (`startAfter` /
+`endBefore`), 20 per page, `meta.hasMore` from the adapter's n+1 fetch. No offsets, no page
+numbers. Details: `reference/04-pagination.md`.
 
-### Custom Adapters
+## Rendering async data
 
-```typescript
-// app/adapters/stripe/customer.ts
-import FirebaseAdapter from '../firebase';
+`<Await @promise={{@model.statement.files}}>` from `@warp-drive/ember` with `<:pending>`,
+`<:error>`, `<:success>` blocks; `a3/components/maybe-empty-async` wraps it for a single
+relationship cell. The `<Request>` component is not used.
 
-export default class StripeCustomerAdapter extends FirebaseAdapter {
-  namespace = 'api/stripe';
-  // Routes: /api/stripe/customers, /api/stripe/customers/:id
-}
-```
+## Rules of thumb
 
----
-## Serializers — A3 Configuration
+- Load in the route `model()` hook with `store.request`; read relationships in templates via
+  `<Await>` or in code with `await record.relation`.
+- `record.belongsTo('user').id()` reads a foreign key without fetching it.
+- Records save as a **whole-document merge** (see `ember-cloud-firestore`), so every attribute
+  must be allowed by the collection's rules block.
+- Agent-side (non-admin) queries must be scoped so Firestore rules can prove every result is
+  readable (e.g. `where('user', '==', doc(db, 'users', uid))`); otherwise the whole query is
+  denied.
+- Never invent cascade-delete triggers or subcollections; child data lives in flat top-level
+  collections (`clientNotes`, `clientFiles`).
 
-### CloudFirestoreSerializer (Default)
+## Further reading
 
-```typescript
-// app/serializers/application.ts
-import CloudFirestoreSerializer from 'ember-cloud-firestore-adapter/serializers/cloud-firestore';
-
-export default class ApplicationSerializer extends CloudFirestoreSerializer {
-  // Handles Firestore-specific data transformations:
-  // - Server timestamps on new records
-  // - Meta object extraction for pagination
-  // - Relationship reference resolution
-}
-```
-
-### Custom Serializers
-
-```typescript
-// app/serializers/stripe/customer.ts
-import RESTSerializer from '@ember-data/serializer/rest';
-
-export default class StripeCustomerSerializer extends RESTSerializer {
-  normalizeResponse(store, primaryModelClass, payload, id, requestType) {
-    // Transform Stripe API response to Ember Data format
-  }
-}
-```
-
----
-## Further Investigation
-
-- **WarpDrive Docs**: https://github.com/emberjs/data
-- **Ember Data Guides**: https://guides.emberjs.com/release/models/
-- **ember-cloud-firestore-adapter**: https://github.com/nickersk/ember-cloud-firestore-adapter
-- **Firestore Data Model**: https://firebase.google.com/docs/firestore/data-model
-- **JSON:API Specification**: https://jsonapi.org/
-- **WarpDrive RFC Tracking**: https://github.com/emberjs/data/labels/RFC
+- WarpDrive: https://github.com/emberjs/data (5.8 tags)
+- ember-cloud-firestore-adapter: https://github.com/mikkopaderes/ember-cloud-firestore-adapter

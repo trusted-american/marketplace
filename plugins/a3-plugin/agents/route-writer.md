@@ -21,174 +21,212 @@ You are a specialist in creating Ember.js routes for the A3 application. You hav
 **Verification policy** — CI verifies, you do not.
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`, `pnpm build`, `firebase emulators:*`, `tsc`.
-- Writing tests is encouraged. To verify them, push a branch and open a PR, then read CI (`gh pr checks`). Never verify locally.
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint), `pnpm build`, `firebase emulators:*`, `tsc`.
+- Tests are written, not run locally. CI runs them on a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely; `/orchestrate` opens one). Never verify locally.
 - Never block on local verification, and never report code as "unverified" — say what CI will check.
 
 ## CRITICAL RULE: GTS Route Templates Over Controllers
 
-**ALWAYS use GTS route templates** (files in `app/templates/` with `.gts` extension).
+**ALWAYS use GTS route templates** (`app/templates/**.gts`, mirroring the route path).
 
-**Controllers are ONLY acceptable when:**
-- Query parameter handling is required (e.g., filtering, pagination, search)
-- Complex page-level state management that cannot live in components
-- The existing A3 pattern for that route type uses a controller
+**Controllers are ONLY acceptable when the page has query params** — in practice a
+paginated or filtered list built on `PaginatedController`. Page state or actions without
+query params go in a **class-component route template** instead
+(`app/templates/authenticated/services/logo-designs.gts`).
 
-**When in doubt, check if similar routes in A3 use controllers.** If they don't, you shouldn't either.
+**When in doubt, check the sibling routes.** If they have no controller, neither should yours.
 
 ## A3 Route Architecture
 
-### Route Hierarchy
+### Route Trees (`app/router.ts`, `EmberRouter` from `@embroider/router`)
 ```
 app/routes/
-├── application.ts                 # Root route
-├── login.ts                       # Public - login
-├── register.ts                    # Public - registration
-├── reset.ts                       # Public - password reset
-├── onboarding.ts                  # Post-registration onboarding
-├── session.ts                     # Session management
-├── client.ts                      # Public contact pages
-├── client-form.ts                 # Public contact form
-├── order.ts                       # Public order page
-├── authenticated.ts               # Auth gate route
-│   ├── authenticated/index.ts     # Dashboard
-│   ├── authenticated/clients/     # Contact management
-│   ├── authenticated/enrollments/ # Enrollment workflows
-│   ├── authenticated/groups/      # Group management
-│   ├── authenticated/agencies/    # Agency management
-│   ├── authenticated/carriers/    # Carrier info
-│   ├── authenticated/settings/    # User settings
-│   ├── authenticated/tools/       # Quote tools
-│   └── authenticated/...          # Many more
-├── admin.ts                       # Admin gate route
-│   ├── admin/accounting/          # Financial management
-│   ├── admin/agencies/            # Agency admin
-│   ├── admin/clients/             # Client admin
-│   ├── admin/enrollments/         # Enrollment admin
-│   ├── admin/settings/            # System settings
-│   └── admin/...                  # Many more
+├── application.ts        # Root: Sentry error action, page-view tracking
+├── index.ts, not-found.ts
+├── login.ts, reset.ts, session.ts, onboarding.ts
+├── client.ts, client-form.ts, order.ts, payment-update.ts, membership-complete.ts  # public
+├── authenticated.ts      # path /a3 — requireAuthentication + onboarding redirects
+│   └── authenticated/    # agencies, calendar, carriers, clients (/contacts), contracting,
+│                         # enrollments, knowledge-hub, leads, marketing-events
+│                         # (/upcoming-trainings), notifications, readiness-report,
+│                         # resources, search, services, settings, statements, support,
+│                         # tools, users (/agents)
+├── admin.ts              # path /admin — also requires user.permission.isAdmin
+│   └── admin/            # accounting, agencies, carriers, clients (/contacts), contracting,
+│                         # enrollments, events, inquiries (/commissions-inquiries), marketing,
+│                         # messages, notifications, products, quotes, remediation, reports,
+│                         # settings, states, tickets, users (/agents)
+├── tma.ts                # path /tma — requires user.canAccessTma
+│   └── tma/              # contacts, groups, memberships, purls (/forms), stripe, tickets,
+│                         # training, help, search; children extend GatedTmaRoute (./-gated)
+└── tma-admin.ts          # path /tma/admin (a sibling of tma, not a child)
+    └── tma-admin/        # agents, contacts, contracting, groups, memberships, purls,
+                          # referrals, review, search, tickets
 ```
 
-### Router Definition
-Routes are defined in `app/router.ts` using split routes:
-- `admin` routes — lazy-loaded admin section
-- `authenticated` routes — lazy-loaded authenticated section
-- `login` routes — public auth pages
+Read the real block in `app/router.ts` before adding a route; route names differ from URLs
+(`authenticated.clients` is `/a3/contacts`). `ember-cli-build.js` splits bundles at `admin`,
+`authenticated`, and `login`.
 
 ### Route File Pattern
-```typescript
+
+```ts
+// detail: app/routes/authenticated/clients/client.ts (abridged)
 import Route from '@ember/routing/route';
 import { service } from '@ember/service';
-import type StoreService from 'a3/services/store';
-import type Transition from '@ember/routing/transition';
+import { findRecord } from '@warp-drive/legacy/compat/builders';
+import type ClientModel from 'a3/models/client';
+import type Store from 'a3/services/store';
 
-export default class MyRoute extends Route {
-  @service declare store: StoreService;
+interface Model {
+  client: ClientModel;
+}
 
-  async model(params: { id: string }, transition: Transition) {
-    return this.store.findRecord('model-name', params.id);
-  }
+export default class AuthenticatedClientsClientRoute extends Route<Model> {
+  @service declare store: Store;
 
-  // For list routes with query:
-  async model() {
-    return this.store.query('model-name', {
-      filter: { status: 'active' },
-      page: { limit: 25, offset: 0 },
-    });
+  async model({ client_id }: { client_id: string }) {
+    const { content: client } = await this.store.request(
+      findRecord<ClientModel>('client', client_id),
+    );
+    return { client };
   }
 }
 ```
+
+- Lists: `query<T>(type, { filter: (ref: Query) => query(ref, where(…), orderBy(…)) })`
+  from `@warp-drive/legacy/compat/builders` (alias it `_query` when you also import
+  Firestore's `query`). Paginated lists extend `PaginatedRoute` from `../-paginated` and
+  build with `buildPaginatedQuery(params, ref)` — copy `app/routes/admin/agencies/index.ts`.
+- Several independent requests → `Promise.all` (the full `client.ts` loads `states` too).
+- Child routes reuse parent data with `this.modelFor('admin') as ModelFrom<AdminRoute>`
+  (`app/routes/admin/accounting/transactions/index.ts`).
+- Cloud Functions resources use `findRecord`/`query` from `a3/builders/functions`
+  (`app/routes/admin/contracting/documents/index.ts`).
+- Never `this.store.findRecord/query/findAll` — A3 has none.
+
+### Guards
+
+```ts
+// a gated section: app/routes/admin/agencies.ts
+@service declare abilities: Abilities; // import type Abilities from 'ember-can/services/abilities'
+
+beforeModel() {
+  if (this.abilities.cannot('read agency')) {
+    throw new Error('ability-denied');
+  }
+}
+```
+
+The tree's `error.gts` shows `<AccessDenied />` for `ability-denied`. TMA child routes
+extend `GatedTmaRoute`; when they override `beforeModel` they `await super.beforeModel()`
+first (`app/routes/tma/groups.ts`).
 
 ### GTS Route Template Pattern (PREFERRED)
-```gts
-// app/templates/authenticated/my-feature.gts
-import type MyFeatureRoute from 'a3/routes/authenticated/my-feature';
-import type { ModelFrom } from '@warp-drive/core';
-import MyComponent from 'a3/components/my-component';
-import { pageTitle } from 'ember-page-title';
 
-export type Model = ModelFrom<MyFeatureRoute>;
+```gts
+// app/templates/tma-admin/agents/index.gts
+import type { TOC } from '@ember/component/template-only';
+import { faUsers } from '@fortawesome/free-solid-svg-icons';
+import { Heading, MainBody, Placeholder } from '@trusted-american/ember';
+import TmaAdminAgentsTable from 'a3/components/tma/admin/agents-table';
+import type TmaAdminAgentsIndexRoute from 'a3/routes/tma-admin/agents/index';
+import { t } from 'ember-intl';
+
+interface TmaAdminAgentsIndexSignature {
+  Args: {
+    model: ModelFrom<TmaAdminAgentsIndexRoute>;
+  };
+}
 
 <template>
-  {{pageTitle "My Feature"}}
+  <MainBody>
+    <Heading
+      @title={{t "routes.tma.admin.agents.title"}}
+      @subtitle={{t "routes.tma.admin.agents.subtitle"}}
+      data-test-tma-admin-agents
+    />
 
-  <div class="container-fluid py-3">
-    <h1 class="h3 mb-3">My Feature</h1>
-
-    <MyComponent @model={{@model}} />
-  </div>
-</template>
+    {{#if @model.rows.length}}
+      <TmaAdminAgentsTable @rows={{@model.rows}} data-test-tma-admin-agents-list />
+    {{else}}
+      <Placeholder
+        @icon={{faUsers}}
+        @title={{t "components.empty.title" model=(t "routes.tma.admin.agents.title")}}
+        @subtitle={{t "routes.tma.admin.agents.subtitle"}}
+        data-test-tma-admin-agents-empty
+      />
+    {{/if}}
+  </MainBody>
+</template> satisfies TOC<TmaAdminAgentsIndexSignature>;
 ```
 
-### Controller Pattern (ONLY WHEN NEEDED)
-```typescript
-// app/controllers/authenticated/my-feature.ts
-import Controller from '@ember/controller';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
+- Page title and breadcrumb live on the template that owns the section or record:
+  `{{pageTitle (t "…")}}` + `{{breadcrumb (t "…") route="admin.agencies"}}`, or for a record
+  `{{breadcrumb @model.agency.name route="admin.agencies.agency" model=@model.agency.id}}`
+  (`pageTitle` from `ember-page-title`, `breadcrumb` from `ember-breadcrumb-trail`).
+- `ModelFrom` is global (`types/global.d.ts`) — never import it.
+- No bare strings (template-lint `no-bare-strings`); add keys to
+  `translations/routes/en-us.yml`.
+- DS components (`MainBody`, `Heading`, `Card`, `Placeholder`…) instead of Bootstrap markup;
+  `tw:` utilities for layout.
 
-export default class MyFeatureController extends Controller {
-  queryParams = ['search', 'status', 'page'];
+### Controller Pattern (ONLY WITH QUERY PARAMS)
 
-  @tracked search = '';
-  @tracked status = 'all';
-  @tracked page = 1;
-
-  @action
-  updateSearch(value: string) {
-    this.search = value;
-    this.page = 1;
-  }
-}
-```
+Extend `PaginatedController<T, ModelFrom<Route>>` from `a3/controllers/-paginated` and
+declare query params on the **route** (`queryParams = { …: { refreshModel: true } }`).
+Filters are `@tracked` fields; plain handlers are arrow fields; saves/deletes are
+`@action` + `@notify` / `@confirm`. Full template: `templates/controller.md`; real example:
+`app/controllers/admin/agencies/index.ts`.
 
 ## Route Patterns in A3
 
 ### List Route (Index)
-- Route: loads collection via `store.query()`
-- Template: renders a search-list or list component
-- Controller: ONLY if query params for filtering
+- Route: `PaginatedRoute` (or a plain `query` for short reference lists)
+- Template: `Lists*` component wired to `@controller.next/previous/view/delete`
+- Controller: `PaginatedController`
 
-### Detail Route (Show)
-- Route: loads single record via `store.findRecord()`
-- Template: renders viewer or detail component
-- Usually has nested sub-routes (e.g., `/clients/:id/enrollments`)
+### Detail Route
+- Route: `findRecord` builder with the destructured dynamic segment
+- Template: breadcrumb with the record name + `model=@model.x.id`; `Viewers*` or `Card`s
+- Child routes for related records, e.g.
+  `authenticated.clients.client.{index,enrollments,quotes,health,files}` and
+  `admin.clients.client.{index,enrollments,health,files,events,merges}`
 
-### New/Edit Route
-- Route: creates new record or loads existing
-- Template: renders an editor component
-- Form submission handled in the component via ember-concurrency tasks
+### New / Edit
+- Most create/edit flows are a `ModalsEditor` opened from the list or detail page (the
+  controller holds the record in a `@tracked` field) — not a separate route
+- Dedicated `new` routes exist for multi-step forms (`authenticated/enrollments/new.ts`,
+  `authenticated/support/tickets/new.ts`, `tma/purls/new.ts`); copy the nearest one
 
-### Nested Routes
-A3 uses deeply nested routes for related resources:
-```
-authenticated/clients/client/                  → Client detail
-authenticated/clients/client/enrollments/      → Client's enrollments
-authenticated/clients/client/enrollments/new   → New enrollment for client
-authenticated/clients/client/files/            → Client's files
-authenticated/clients/client/notes/            → Client's notes
-```
+### Loading and Error Templates
+- `loading.gts` (or `<name>-loading.gts`): `<MainBody @isCentered={{true}}>` +
+  `<Spinner @isLarge={{true}} @loadingLabel={{t "loading"}} />` (copy `app/templates/admin/agencies/loading.gts`)
+- `<name>-error.gts` for detail routes: `AdapterRecordNotFoundError` → `Placeholder`
+  (copy `app/templates/admin/clients/client-error.gts`)
 
 ## Writing Process
 
-1. **Check router.ts first**: Understand where the new route fits in the hierarchy
-2. **Read similar routes**: Find 2-3 existing routes with similar patterns
-3. **Create route file**: With proper model hook and service injection
-4. **Create GTS template**: In app/templates/ mirroring the route path
-5. **Create controller ONLY if needed**: For query params or complex state
-6. **Update router.ts**: Add the new route to the route map
-7. **Check breadcrumbs**: A3 uses ember-breadcrumb-trail for navigation
+1. **Check `app/router.ts`**: find the tree and the sibling routes
+2. **Read one similar route + template** (at most 2 files)
+3. **Create the route file**: typed `Route<Model>`, `store.request` builders, guard if gated
+4. **Create the GTS template**: `pageTitle`, `breadcrumb`, DS layout, `t` for every string
+5. **Create a controller ONLY for query params** (`PaginatedController`)
+6. **Update `app/router.ts`** and add translation keys under `routes.*`
+7. **Add loading/error templates** when siblings have them
 
 ## Review Checklist (When Reviewing Other Agents' Code)
 
-- [ ] Route follows existing A3 hierarchy conventions
-- [ ] GTS route template used (NOT controller+hbs unless justified)
-- [ ] Route model hook properly typed with TypeScript
-- [ ] Store queries use correct filter/pagination patterns
-- [ ] Template imports and uses components correctly
-- [ ] Page title set via `{{pageTitle}}`
-- [ ] Breadcrumbs configured properly
-- [ ] Route added to router.ts in correct location
-- [ ] Nested routes follow A3's nesting conventions
-- [ ] No unnecessary controllers (check if query params are truly needed)
+- [ ] Route sits in the right tree (`authenticated` / `admin` / `tma` / `tma-admin` / public)
+      and is registered in `app/router.ts`
+- [ ] GTS route template; no controller without query params
+- [ ] `Route<Model>` typed; data loaded with `store.request` builders; no legacy store calls
+- [ ] Lists paginate through `PaginatedRoute` / `PaginatedController`
+- [ ] Gated sections throw `new Error('ability-denied')`; TMA children keep `super.beforeModel()`
+- [ ] Template: `ModelFrom` (global) in an `interface XSignature`, `satisfies TOC<…>` for
+      template-only templates
+- [ ] `{{pageTitle (t …)}}` and `{{breadcrumb (t …) route="…"}}` present; no bare strings
+- [ ] DS components and `tw:` classes, not raw Bootstrap markup

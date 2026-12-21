@@ -1,249 +1,89 @@
-## 4. Programmatic API (JavaScript/TypeScript)
+## Programmatic API (`IntlService`)
 
-### 4.1 Service Injection
+### Injection
 
-```typescript
+```ts
 import { service } from '@ember/service';
-import type IntlService from 'ember-intl/services/intl';
+import { type IntlService as Intl } from 'ember-intl';
 
-export default class MyComponent extends Component {
-  @service declare intl: IntlService;
+export default class Example extends Component {
+  @service declare intl: Intl;
 }
 ```
 
-### 4.2 `this.intl.t()` — Translate
+`IntlService` is a type-only named export of `ember-intl`, and most A3 files alias it as `Intl`. The
+service is registered as `intl` in `@ember/service`'s `Registry` by ember-intl itself.
 
-The primary method. Looks up a key, substitutes arguments, and returns a formatted string.
+### Methods (installed v8 `declarations/services/intl.d.ts`)
 
-```typescript
-// Simple
-this.intl.t('enrollments.title');
-// "Enrollments"
+| Method | Notes |
+|---|---|
+| `t(key, options?)` | Translate. `options` fills ICU args, plus `htmlSafe?` and `locale?`. |
+| `exists(key, locale?)` | `true` if the key exists. `app/utils/form-decorators.ts` uses it to fall back to the raw string. |
+| `formatNumber(value, opts?)` | `Intl.NumberFormat` options |
+| `formatDate(value, opts?)` / `formatTime(value, opts?)` | `Intl.DateTimeFormat` options |
+| `formatDateRange(from, to, opts?)` | |
+| `formatRelativeTime(value, { unit, numeric?, style? })` | Takes a signed number and a unit. There's no `formatRelative`. |
+| `formatList(values, opts?)` | `type: 'conjunction' \| 'disjunction' \| 'unit'` |
+| `formatMessage(message, values?)` | Formats an ICU string that isn't in the translation files |
+| `formatDisplayName(value, { type })` | |
+| `getTranslation(key, locale)` | Raw message string, or `undefined`. There's no `lookup()`. |
+| `setLocale(locale \| locale[])` | The only way to change locale. `locale` is not a public setter. |
+| `primaryLocale` / `locales` | Read-only getters |
+| `addTranslations(locale, json)` | Runtime additions. A3 doesn't lazy-load translations. |
+| `setOnMissingTranslation(fn)` / `setOnFormatjsError(fn)` | Hooks. A3 doesn't override them. |
+| `setFormats(formats)` | Named formats. A3 doesn't use them. |
 
-// With arguments
-this.intl.t('greeting', { name: 'John' });
-// "Hello, John!"
+Every `format*` method returns `''` for `null`/`undefined` input.
 
-// Pluralization
-this.intl.t('enrollments.count', { count: 5 });
-// "5 enrollments"
+### Real call sites
 
-this.intl.t('enrollments.count', { count: 0 });
-// "No enrollments"
+```ts
+// app/components/lists/stripe/commission.gts
+private money(cents: number): string {
+  return this.intl.formatNumber(centsToDollars(cents), {
+    style: 'currency',
+    currency: 'USD',
+  });
+}
 
-this.intl.t('enrollments.count', { count: 1 });
-// "1 enrollment"
-
-// With htmlSafe
-this.intl.t('richMessage', { htmlSafe: true });
-// Returns a SafeString that won't be escaped in templates
-```
-
-### 4.3 `this.intl.formatNumber()` — Format Numbers
-
-```typescript
-// Basic
-this.intl.formatNumber(1234567.89);
-// "1,234,567.89"
-
-// Currency
-this.intl.formatNumber(1234.56, { style: 'currency', currency: 'USD' });
-// "$1,234.56"
-
-this.intl.formatNumber(1234.56, {
-  style: 'currency',
-  currency: 'USD',
-  currencyDisplay: 'name',
-});
-// "1,234.56 US dollars"
-
-// Percent
-this.intl.formatNumber(0.756, { style: 'percent' });
-// "76%"
-
-this.intl.formatNumber(0.756, {
-  style: 'percent',
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-// "75.6%"
-
-// Compact
-this.intl.formatNumber(1234567, { notation: 'compact' });
-// "1.2M"
-
-// Unit
-this.intl.formatNumber(100, { style: 'unit', unit: 'mile' });
-// "100 mi"
-
-// Significant digits
-this.intl.formatNumber(0.00456, {
-  minimumSignificantDigits: 2,
-  maximumSignificantDigits: 3,
-});
-// "0.00456"
-
-// Accounting sign
-this.intl.formatNumber(-1234.56, {
-  style: 'currency',
-  currency: 'USD',
-  currencySign: 'accounting',
-});
-// "($1,234.56)"
-```
-
-### 4.4 `this.intl.formatDate()` — Format Dates
-
-```typescript
-const date = new Date('2026-03-26T15:30:00');
-
-// Predefined styles
-this.intl.formatDate(date, { dateStyle: 'short' });
-// "3/26/26"
-
-this.intl.formatDate(date, { dateStyle: 'medium' });
-// "Mar 26, 2026"
-
-this.intl.formatDate(date, { dateStyle: 'long' });
-// "March 26, 2026"
-
-this.intl.formatDate(date, { dateStyle: 'full' });
-// "Thursday, March 26, 2026"
-
-// With time
-this.intl.formatDate(date, { dateStyle: 'medium', timeStyle: 'short' });
-// "Mar 26, 2026, 3:30 PM"
-
-// Custom components
-this.intl.formatDate(date, {
+// app/components/enrollment-log-row-contact.gts
+return this.intl.formatDate(value, {
+  timeZone: 'UTC',
   year: 'numeric',
-  month: 'long',
-  day: 'numeric',
-  weekday: 'long',
+  month: '2-digit',
+  day: '2-digit',
 });
-// "Thursday, March 26, 2026"
 
-// With timezone
-this.intl.formatDate(date, {
-  dateStyle: 'long',
-  timeStyle: 'long',
-  timeZone: 'America/New_York',
-});
-// "March 26, 2026 at 3:30:00 PM EDT"
+// app/components/tma/purl-send/external.gts
+this.flashMessages.success(this.intl.t('routes.tma.purls.linkCopied'));
 ```
 
-### 4.5 `this.intl.formatRelative()` — Relative Time
+Prefer `t`/`formatNumber` in the template. Use the service when the string is needed in TS, for
+example for flash messages, CSV/XLSX export headers, chart labels, or `window.confirm` text.
 
-```typescript
-// Negative = past, Positive = future
-this.intl.formatRelative(-3, { unit: 'day' });
-// "3 days ago"
+### Locale
 
-this.intl.formatRelative(2, { unit: 'hour' });
-// "in 2 hours"
+A3 ships only `en-us` and sets it once in the application route constructor:
 
-this.intl.formatRelative(-1, { unit: 'day', numeric: 'auto' });
-// "yesterday"
+```ts
+// app/routes/application.ts
+constructor(...args: never[]) {
+  super(...args);
 
-this.intl.formatRelative(0, { unit: 'day', numeric: 'auto' });
-// "today"
-
-this.intl.formatRelative(1, { unit: 'day', numeric: 'auto' });
-// "tomorrow"
-
-this.intl.formatRelative(-1, { unit: 'week', numeric: 'auto' });
-// "last week"
-
-this.intl.formatRelative(-1, { unit: 'month', numeric: 'auto' });
-// "last month"
-
-this.intl.formatRelative(-2, { unit: 'year' });
-// "2 years ago"
-
-// Style options
-this.intl.formatRelative(-3, { unit: 'day', style: 'narrow' });
-// "3d ago"
-
-this.intl.formatRelative(-3, { unit: 'day', style: 'short' });
-// "3 days ago"
-```
-
-### 4.6 `this.intl.formatList()` — List Formatting
-
-```typescript
-// Conjunction (and)
-this.intl.formatList(['Alice', 'Bob', 'Charlie'], { type: 'conjunction' });
-// "Alice, Bob, and Charlie"
-
-// Disjunction (or)
-this.intl.formatList(['Active', 'Pending', 'Draft'], { type: 'disjunction' });
-// "Active, Pending, or Draft"
-
-// Unit
-this.intl.formatList(['10 lb', '5 oz'], { type: 'unit' });
-// "10 lb, 5 oz"
-
-// Short style
-this.intl.formatList(['Alice', 'Bob', 'Charlie'], {
-  type: 'conjunction',
-  style: 'short',
-});
-// "Alice, Bob, & Charlie"
-```
-
-### 4.7 Locale Properties
-
-```typescript
-// Get the current locale (array of locale identifiers)
-this.intl.locale;
-// ['en-us']
-
-// Get the primary (first) locale
-this.intl.primaryLocale;
-// 'en-us'
-
-// Set locale
-this.intl.locale = ['es'];
-
-// Set locale with fallback chain
-this.intl.locale = ['es-mx', 'es', 'en-us'];
-```
-
-### 4.8 `this.intl.exists()` — Check Translation Existence
-
-Returns `true` if a translation key exists in the current locale (or any locale in the fallback chain).
-
-```typescript
-this.intl.exists('enrollments.title');
-// true
-
-this.intl.exists('nonexistent.key');
-// false
-
-// Useful for conditional rendering
-if (this.intl.exists(`enrollments.status.${status}`)) {
-  return this.intl.t(`enrollments.status.${status}`);
-} else {
-  return status; // fallback to raw status string
+  // set translations locale
+  this.intl.setLocale('en-us');
+  // …
 }
 ```
 
-### 4.9 `this.intl.lookup()` — Raw Lookup Without Formatting
+`tests/unit/routes/application-test.ts` asserts `route.intl.primaryLocale === 'en-us'`. There's no
+locale switcher, no browser-language detection, and no fallback chain. Adding a second locale
+means adding `translations/**/<locale>.yml` for all four namespaces. After that, `no-inconsistent-messages`
+lint requires every key in every locale with matching ICU arguments.
 
-Returns the raw translation string without ICU MessageFormat processing. Returns `undefined` if the key is not found (does not trigger missing translation warnings).
+### Missing translations
 
-```typescript
-this.intl.lookup('enrollments.count');
-// "{count, plural, =0 {No enrollments} one {1 enrollment} other {{count} enrollments}}"
-
-this.intl.lookup('nonexistent.key');
-// undefined
-
-// Useful when you need the raw ICU pattern
-const pattern = this.intl.lookup('enrollments.count');
-if (pattern && pattern.includes('{count, plural')) {
-  // This is a pluralized message
-}
-```
-
----
+A missing key renders ember-intl's default `Missing translation "<key>" for locale "en-us"`
+string. `pnpm lint:intl` (`no-missing-keys`) catches literal keys before that happens. For runtime
+keys, guard with `this.intl.exists(key)` the way `form-decorators.ts` does.

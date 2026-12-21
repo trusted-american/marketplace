@@ -21,12 +21,16 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 2. **Read router.ts**: Understand the current route map
 3. **Investigate A3**: `grep -n` for 1-2 similar routes and read only the relevant range
 4. **Ask clarifying questions**:
-   - What route path? Where in the hierarchy? (admin, authenticated, public)
+   - What route path? Which tree? (`authenticated` `/a3`, `admin`, `tma`, `tma-admin`
+     `/tma/admin`, or public)
+   - Which ability gates it? (gated sections throw `new Error('ability-denied')`)
    - What data does the route load?
-   - Does it need query params? (if so, controller is justified)
+   - Does it need query params? (if so, a `PaginatedController` is justified)
    - What components will the template render?
 5. **Spawn route-writer agent** with full context
-6. **CRITICAL**: Default to GTS route template. Only create a controller if query params or complex state is truly needed. Investigate similar routes first.
+6. **CRITICAL**: Default to a GTS route template. Create a controller only for query params;
+   page state without query params goes in a class-component route template. Check the
+   sibling routes first.
 7. **Self-review**: Check route against A3 conventions
 8. **Deliver**: Present route, template, and controller (if any) to user
 
@@ -46,8 +50,9 @@ If the route needs new models, components, or backend support, suggest `/orchest
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Never verify locally.

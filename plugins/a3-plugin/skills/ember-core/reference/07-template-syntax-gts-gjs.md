@@ -1,36 +1,38 @@
 ## 7. Template Syntax (GTS/GJS)
 
+A3 templates are strict mode: every component, helper, and modifier below must be imported
+(`Spinner`/`Placeholder` from `@trusted-american/ember`, `Error` from `a3/components/error`,
+`t` from `ember-intl`, …). Snippets omit the imports for brevity. Visible text always goes
+through `{{t}}` (template-lint `no-bare-strings`).
+
 ### 7.1 Conditionals
 
 ```gts
 {{#if this.isLoading}}
-  <LoadingSpinner />
-{{else if this.hasError}}
-  <ErrorMessage @error={{this.error}} />
-{{else if this.isEmpty}}
-  <EmptyState @message="No items found" />
+  <Spinner @loadingLabel={{t "loading"}} />
+{{else if this.error}}
+  <Error @error={{this.error}} />
+{{else if @model.length}}
+  {{#each @model as |agency|}}<p>{{agency.name}}</p>{{/each}}
 {{else}}
-  <ItemList @items={{@model}} />
+  <Placeholder @icon={{faBuilding}} @title={{t "components.empty.title" model=(t "models.agency.plural")}} />
 {{/if}}
 
-{{#unless this.isVisible}}
-  <p>This content is hidden</p>
-{{/unless}}
+{{#unless @isCompact}} … {{/unless}}
 
 {{! Inline conditionals }}
-<div class={{if this.isActive "active" "inactive"}}>...</div>
-<div class="btn {{unless this.isEnabled "disabled"}}">...</div>
+<div class={{if @isActive "tw:font-semibold" "tw:opacity-75"}}>…</div>
 ```
 
 ### 7.2 Iteration
 
 ```gts
 {{#each @items as |item index|}}
-  <div class="item" data-index={{index}}>
+  <div class="tw:flex tw:gap-2" data-test-item={{index}}>
     {{item.name}}
   </div>
 {{else}}
-  <p>No items to display.</p>
+  <Empty @isCompact={{true}} @model={{t "models.agency.plural"}} />
 {{/each}}
 
 {{! Iterating over object keys }}
@@ -43,92 +45,78 @@
 ### 7.3 Yielding (Block Components)
 
 ```gts
-// Card component
-<template>
-  <div class="card" ...attributes>
-    {{yield this.api}}
-  </div>
-</template>
-
-// Usage
-<Card as |api|>
-  <p>{{api.title}}</p>
+{{! DS Card yields its parts }}
+<Card as |card|>
+  <card.header>{{t "…"}}</card.header>
+  <card.body>…</card.body>
 </Card>
+
+{{! Yield a hash with a pre-bound component (app/components/wizard.gts) }}
+{{yield (hash steps=this.steps Step=(component Step stepManager=this))}}
 ```
 
 ### 7.4 Named Blocks
 
 ```gts
-// Component definition with named blocks
+{{! Definition }}
 <template>
-  <div class="card">
-    {{#if (has-block "header")}}
-      <div class="card-header">{{yield to="header"}}</div>
-    {{/if}}
-    <div class="card-body">{{yield to="body"}}</div>
-    {{#if (has-block "footer")}}
-      <div class="card-footer">{{yield to="footer"}}</div>
+  <div ...attributes>
+    {{yield}}
+    {{#if (has-block "actions")}}
+      <div class="tw:flex tw:gap-2">{{yield to="actions"}}</div>
     {{/if}}
   </div>
 </template>
 
-// Usage
-<Card>
-  <:header>My Title</:header>
-  <:body>My Content</:body>
+{{! Usage — DS Modal has default + footer blocks }}
+<Modal @title={{t "buttons.signOut"}} @closeButtonLabel={{t "buttons.close"}} @onClose={{@onClose}}>
+  <:default>{{t "components.modals.impersonate.deimpersonateError"}}</:default>
   <:footer>
-    <button type="button">Save</button>
+    <Button @label={{t "buttons.signOut"}} @color="primary" {{on "click" this.reload}} />
   </:footer>
-</Card>
+</Modal>
 ```
 
 ### 7.5 Splattributes
 
 ```gts
 <template>
-  <div class="my-component" ...attributes>
-    {{! ...attributes spreads all HTML attributes from the invocation site }}
-    {{! Invocation: <MyComponent class="extra" data-test-id="foo" /> }}
-    {{! Result: <div class="my-component extra" data-test-id="foo"> }}
+  <div class="tw:flex" ...attributes>
+    {{! Invocation: <Foo class="tw:mb-4" data-test-foo /> }}
+    {{! Result: <div class="tw:flex tw:mb-4" data-test-foo> }}
   </div>
 </template>
 ```
 
-### 7.6 Built-in Helpers
+### 7.6 Built-in Helpers and Keywords
+
+Keywords (no import): `if`, `unless`, `each`, `each-in`, `let`, `yield`, `has-block`,
+`has-block-params`, `in-element`, `component`, `helper`, `modifier`, `mut`, `outlet`.
+Imported from `@ember/helper`: `fn`, `hash`, `array`, `concat`, `get` (and `uniqueId`, unused in A3).
 
 ```gts
-{{concat "Hello" " " "World"}}               {{! String concatenation }}
-{{if condition "yes" "no"}}                   {{! Inline conditional }}
-{{unless condition "fallback"}}               {{! Inline unless }}
-{{fn this.method arg1 arg2}}                  {{! Partial application }}
-{{hash key1="value1" key2="value2"}}          {{! Create POJO }}
-{{array "a" "b" "c"}}                         {{! Create array }}
-{{get @model "propertyName"}}                 {{! Dynamic property access }}
-{{let (helper-result) as |localVar|}}         {{! Local variable binding }}
-{{unique-id}}                                 {{! Generate unique DOM id }}
-{{yield}}                                     {{! Yield to block }}
-{{yield to="named"}}                          {{! Yield to named block }}
-{{has-block "name"}}                          {{! Check if named block provided }}
-{{has-block-params "name"}}                   {{! Check if block expects params }}
-{{in-element this.destinationElement}}        {{! Render into a different DOM node }}
-{{#in-element this.el insertBefore=null}}...{{/in-element}}
+{{concat "models." @modelName ".plural"}}        {{! string concatenation }}
+{{fn this.select @client}}                       {{! partial application }}
+{{fn (mut @model.name)}}                         {{! setter for a DS @onChange }}
+{{hash name=(t "default") columns=this.columns}} {{! POJO }}
+{{array "/assets/services/logo-designs.png"}}    {{! array }}
+{{get modelIcons "agency"}}                      {{! dynamic property access }}
+{{#in-element this.destination insertBefore=null}} … {{/in-element}}
 ```
 
-### 7.7 ember-truth-helpers
+### 7.7 ember-truth-helpers (v5, named imports)
+
+```ts
+import { and, eq, gt, gte, isArray, isEmpty, isEqual, lt, lte, not, notEq, or, xor } from 'ember-truth-helpers';
+```
 
 ```gts
-{{and a b}}                    {{! Logical AND }}
-{{or a b}}                     {{! Logical OR }}
-{{not a}}                      {{! Logical NOT }}
-{{eq a b}}                     {{! Strict equality }}
-{{not-eq a b}}                 {{! Strict inequality }}
-{{gt a b}}                     {{! Greater than }}
-{{gte a b}}                    {{! Greater than or equal }}
-{{lt a b}}                     {{! Less than }}
-{{lte a b}}                    {{! Less than or equal }}
-{{is-array value}}             {{! Check if array }}
-{{is-empty value}}             {{! Check if empty }}
-{{is-equal a b}}               {{! Deep equality }}
+{{#if (eq "open" @status)}} … {{/if}}
+{{#if (and @canEdit (not @isArchived))}} … {{/if}}
+{{#if (notEq @model.status "closed")}} … {{/if}}
 ```
+
+In strict mode the camelCase import name is what you call: `notEq`, `isEmpty` — not the
+dasherized `not-eq` / `is-empty` loose-mode names.
 
 ---

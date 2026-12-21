@@ -1,223 +1,107 @@
-## Backend — @sentry/node
+## Backend — @sentry/node 9 in Cloud Functions
 
-### Initialization in Cloud Functions
+### Initialization (`functions/src/index.ts`)
+
+All functions share one module scope, so Sentry is initialized once at the top of the entry
+file, right after `initializeApp()`:
 
 ```ts
-// functions/src/index.ts
-import * as Sentry from '@sentry/node';
+import { init } from '@sentry/node';
+import { initializeApp } from 'firebase-admin/app';
 
-Sentry.init({
-  dsn: 'https://examplePublicKey@o0.ingest.sentry.io/0',
-  environment: process.env.FUNCTIONS_EMULATOR ? 'emulator' : 'production',
-  release: process.env.K_REVISION || 'unknown', // Cloud Functions revision
-  tracesSampleRate: 0.2, // 20% sampling in production
+initializeApp();
 
-  integrations: [
-    // Node-specific integrations
-    Sentry.httpIntegration(),
-    Sentry.expressIntegration(),
-  ],
+const environment =
+  process.env.FUNCTIONS_EMULATOR !== 'true' ? 'production' : 'development';
 
-  beforeSend(event) {
-    // Scrub sensitive data
-    if (event.request?.data) {
-      delete event.request.data.password;
-      delete event.request.data.ssn;
-      delete event.request.data.bankAccount;
-    }
-    return event;
-  },
+init({
+  dsn: process.env.SENTRY_DSN!,
+  enabled: 'production' === environment,
+  environment,
+  maxValueLength: 500, // to fit firestore create index link
 });
 ```
 
-### Express Middleware Integration
+`SENTRY_DSN` is read from `functions/.env`. Don't add a second `init` in a function file.
+The mocha suite (`functions/src/tests/index.ts`) imports function modules directly and never
+loads `src/index.ts`, so Sentry is not initialized in tests and `captureException` does nothing
+there.
 
-A3 uses Express for HTTP Cloud Functions. Sentry provides middleware for automatic error
-capture and request context:
+### User scope
+
+`createHttpApp()` (`functions/src/utils/create-http-app.ts`) sets the Sentry user after it
+verifies the Bearer token and loads `users/{uid}`:
 
 ```ts
-// functions/src/api/index.ts
-import express from 'express';
-import * as Sentry from '@sentry/node';
-
-const app = express();
-
-// Sentry request handler — MUST be first middleware
-Sentry.setupExpressErrorHandler(app);
-
-// Your routes
-app.get('/api/employees', async (req, res) => {
-  try {
-    const employees = await getEmployees();
-    res.json(employees);
-  } catch (error) {
-    Sentry.captureException(error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
-export default app;
+const { id, email } = res.locals.authUser;
+const scope = getCurrentScope();
+scope.setUser({ id, email });
 ```
 
-### Cloud Function Error Patterns
+Its auth middleware also calls `captureException(error)` when token verification throws,
+then answers `401`. Callables (`onCall`) and triggers don't set a user.
 
-#### Callable Functions
+### Capture patterns
+
+**`createHttpApp` route** — capture, then send a status. Keep every awaited call inside the
+`try`: Express 5 forwards an uncaught rejection to its default handler as a bare 500 and
+nothing reaches Sentry (see the comment in `functions/src/https/stripe/balance-transactions.ts`).
 
 ```ts
-import { onCall, HttpsError } from 'firebase-functions/v2/https';
-import * as Sentry from '@sentry/node';
-
-export const updateEmployee = onCall(async (request) => {
-  try {
-    const { employeeId, data } = request.data;
-
-    // Set user context from auth
-    if (request.auth) {
-      Sentry.setUser({
-        id: request.auth.uid,
-        email: request.auth.token.email ?? undefined,
-      });
-    }
-
-    Sentry.addBreadcrumb({
-      category: 'function',
-      message: `updateEmployee called for ${employeeId}`,
-      level: 'info',
-    });
-
-    const result = await performUpdate(employeeId, data);
-    return result;
-  } catch (error) {
-    Sentry.captureException(error, {
-      tags: {
-        function: 'updateEmployee',
-        trigger: 'callable',
-      },
-      extra: {
-        employeeId: request.data.employeeId,
-      },
-    });
-
-    throw new HttpsError('internal', 'Failed to update employee');
-  }
-});
+try {
+  const customer = await stripe.customers.retrieve(id);
+  res.send(customer);
+} catch (error) {
+  captureException(error);
+  res.sendStatus(HttpStatus.NOT_FOUND);
+}
 ```
 
-#### Firestore Triggers
+**`onCall` callable** — let your own `HttpsError`s through untouched; capture anything else
+and convert it (real, `functions/src/https/purls/get.ts`):
 
 ```ts
-import { onDocumentCreated } from 'firebase-functions/v2/firestore';
-import * as Sentry from '@sentry/node';
-
-export const onEmployeeCreated = onDocumentCreated(
-  'companies/{companyId}/employees/{employeeId}',
-  async (event) => {
-    try {
-      const snapshot = event.data;
-      if (!snapshot) return;
-
-      const employee = snapshot.data();
-
-      Sentry.setContext('trigger', {
-        type: 'firestore',
-        event: 'create',
-        path: event.params
-          ? `companies/${event.params.companyId}/employees/${event.params.employeeId}`
-          : 'unknown',
-      });
-
-      await sendWelcomeEmail(employee);
-      await createDefaultPermissions(event.params!.companyId, event.params!.employeeId);
-    } catch (error) {
-      Sentry.captureException(error, {
-        tags: {
-          function: 'onEmployeeCreated',
-          trigger: 'firestore',
-        },
-        extra: {
-          companyId: event.params?.companyId,
-          employeeId: event.params?.employeeId,
-        },
-      });
-      throw error; // Re-throw so Cloud Functions can retry
-    }
-  }
-);
-```
-
-#### Scheduled Functions
-
-```ts
-import { onSchedule } from 'firebase-functions/v2/scheduler';
-import * as Sentry from '@sentry/node';
-
-export const dailyPayrollSync = onSchedule(
-  { schedule: 'every day 02:00', timeZone: 'America/New_York' },
-  async (event) => {
-    const transaction = Sentry.startTransaction({
-      name: 'dailyPayrollSync',
-      op: 'scheduled-task',
-    });
-
-    try {
-      Sentry.setContext('scheduled-task', {
-        name: 'dailyPayrollSync',
-        scheduledTime: event.scheduleTime,
-      });
-
-      const companiesSpan = transaction.startChild({ op: 'db.query', description: 'Fetch companies' });
-      const companies = await getAllCompanies();
-      companiesSpan.finish();
-
-      for (const company of companies) {
-        const syncSpan = transaction.startChild({
-          op: 'task',
-          description: `Sync ${company.name}`,
-        });
-
-        try {
-          await syncPayroll(company.id);
-        } catch (error) {
-          Sentry.withScope((scope) => {
-            scope.setTag('company', company.id);
-            scope.setExtra('companyName', company.name);
-            Sentry.captureException(error);
-          });
-          // Continue with other companies
-        }
-
-        syncSpan.finish();
-      }
-
-      transaction.setStatus('ok');
-    } catch (error) {
-      transaction.setStatus('internal_error');
-      Sentry.captureException(error);
-      throw error;
-    } finally {
-      transaction.finish();
-    }
-  }
-);
-```
-
-### Flushing Events in Cloud Functions
-
-Cloud Functions may terminate before Sentry finishes sending events. Always flush:
-
-```ts
-import * as Sentry from '@sentry/node';
-
-export const myFunction = onCall(async (request) => {
-  try {
-    // ... function logic
-  } catch (error) {
-    Sentry.captureException(error);
-    // CRITICAL: Wait for Sentry to send before function terminates
-    await Sentry.flush(2000); // Wait up to 2 seconds
+} catch (error) {
+  if (error instanceof HttpsError) {
     throw error;
   }
-});
+  captureException(error);
+  throw new HttpsError('internal', 'Unable to initialize payment');
+}
 ```
 
----
+**Firestore trigger / schedule** — capture and decide whether to swallow or rethrow. Most
+triggers don't set `retry: true`, so a thrown error is simply lost after it is logged; capture
+it first. `functions/src/firestore/messages/write.ts` captures a Mailgun failure and writes
+`status: 'error'` to the document instead of throwing. Errors built from context carry
+`tags`/`extra`:
+
+```ts
+captureException(
+  new Error(`TMA enrollment ${after.id} missing stripeSubscription`),
+  { tags: zohoTags, extra: { enrollmentId: after.id } },
+);
+```
+
+(`functions/src/firestore/enrollments/write.ts`, which also logs through
+`firebase-functions/logger`. Use `logger` for diagnostics and Sentry for things a person must
+look at.)
+
+### TMA audit trail (`functions/src/utils/tma-audit.ts`)
+
+Sentry is the audit log for TMA membership billing. `recordTmaEvent(level, title, body,
+context)` uses `withScope` to set the level, a `tma.event` tag, a `['tma', title]`
+fingerprint (one Sentry issue per event title), and a `tma` context holding only the ids
+that were passed (`clientId`, `enrollmentId`, `userId`, `subscriptionId`, `invoiceId`,
+`customerId`, `accountId`, `transferId`). It then calls `captureMessage`. Level is `'info'`
+for routine lifecycle events and `'error'` for anything someone must follow up on.
+
+Callers: `functions/src/https/stripe/events.ts` (through the exported `tmaAudit.record`
+wrapper so tests can stub it) and `functions/src/https/stripe/commissions.ts`. Use
+`recordTmaEvent` for new membership/commission/transfer events instead of building your own
+scope.
+
+### API used in `functions/src`
+
+`init`, `captureException`, `captureMessage`, `withScope`, `getCurrentScope`. Nothing calls
+`flush`, `setupExpressErrorHandler`, or the tracing APIs.

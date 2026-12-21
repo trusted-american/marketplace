@@ -1,127 +1,79 @@
 ---
 name: sentry
-description: Sentry error tracking reference — @sentry/ember (14 frontend files) + @sentry/node (34 backend files) = 48 total. Error capture, breadcrumbs, context, performance monitoring
-version: 0.1.0
+description: Sentry error tracking in A3 — @sentry/ember 10 (frontend, production only, Session Replay with URL scrubbing) and @sentry/node 9 (Cloud Functions, initialized in functions/src/index.ts). captureException in catch blocks, user scope, tags/extra, the TMA audit trail via captureMessage + withScope
+version: 0.2.0
 ---
 
+# Sentry Error Tracking — A3 Reference
 
-# Sentry Error Tracking — Complete A3 Reference
+A3 reports errors to Sentry from both halves of the app:
 
-A3 uses Sentry for error tracking on both frontend (14 files using `@sentry/ember`) and
-backend (34 files using `@sentry/node`). Total: 48 files. This reference covers initialization,
-error capture, context enrichment, performance monitoring, and Ember/Cloud Function-specific
-integration patterns.
+| Side | Package (installed) | Initialized in | Enabled when |
+|------|---------------------|----------------|--------------|
+| Frontend | `@sentry/ember` 10.x | `app/app.ts` (`init` + `replayIntegration`) | `config.environment === 'production'` |
+| Backend | `@sentry/node` 9.x (`functions/package.json`) | `functions/src/index.ts` (`init`) | not running in the emulator (`FUNCTIONS_EMULATOR !== 'true'`) |
 
----
+Roughly 60 frontend files import `@sentry/ember` and roughly 60 files under
+`functions/src` import `@sentry/node`. Almost all of them only use `captureException`.
+
+Because Sentry is only enabled in production, `captureException` is a no-op in local dev,
+the emulator, and every test run (QUnit and mocha). Never assert on Sentry calls in tests.
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is an **index**. Read the one reference file your task needs, then stop.
 
 | File | Covers |
 |------|--------|
-| `reference/01-frontend-sentry-ember.md` | Frontend — @sentry/ember |
-| `reference/02-backend-sentry-node.md` | Backend — @sentry/node |
+| `reference/01-frontend-sentry-ember.md` | `app/app.ts` init, config keys, URL scrubbing + Session Replay, `sentry-block`, user scope, where the frontend captures |
+| `reference/02-backend-sentry-node.md` | `functions/src/index.ts` init, user scope in `createHttpApp`, capture patterns for `createHttpApp` routes / `onCall` / triggers / schedules, `recordTmaEvent` audit trail |
 
-## Source Maps
+## Rules for new code
 
-### Frontend Source Maps
+1. **Import named functions**, never a namespace:
+   `import { captureException } from '@sentry/ember';` (frontend) or
+   `import { captureException } from '@sentry/node';` (backend). No file in A3 uses
+   `import * as Sentry`.
+2. **Capture, then respond.** In a backend `catch`, call `captureException(error)` and then
+   `res.sendStatus(HttpStatus.*)` (Express apps) or `throw new HttpsError(...)` (callables).
+   Re-throw an `HttpsError` you raised yourself before capturing, so expected rejections don't
+   reach Sentry (see `functions/src/https/purls/get.ts`).
+3. **Expected failures are not errors.** Auth/permission rejections, validation failures, and
+   Stripe `resource_missing` probes are answered with a status code and not captured. The
+   frontend config already ignores `'ability-denied'` (thrown by routes that fail an ability check).
+4. **Add context with the second argument** when it helps triage:
+   `captureException(error, { tags: { flow: 'admin-register' }, extra: { uid: id } })`
+   (real, `functions/src/https/users/register.ts`).
+5. **Never put credentials in a URL that Sentry can see.** Frontend events, transactions, and
+   breadcrumbs pass through `scrubEvent` / `scrubBreadcrumb` in `app/app.ts`, which only
+   redact the `t` and `token` query params. A new bearer-style query param must be added to
+   `SECRET_PARAMS` there. Elements whose `href` carries a download token get
+   `class="sentry-block"` so Session Replay doesn't record them.
+6. **Don't add**: source-map upload steps, `Sentry.flush()`, `setupExpressErrorHandler`,
+   `beforeSend` PII filters, or performance spans. A3 has none of these, and adding them is
+   out of scope unless the task asks for it.
 
-Upload source maps to Sentry for readable stack traces in production:
-
-```bash
-# In CI/CD pipeline after build
-npx @sentry/cli sourcemaps upload \
-  --auth-token $SENTRY_AUTH_TOKEN \
-  --org your-org \
-  --project a3-frontend \
-  --release "a3@$VERSION" \
-  ./dist/assets/
-```
-
-**Ember CLI integration:**
-```js
-// ember-cli-build.js
-const app = new EmberApp(defaults, {
-  sourcemaps: {
-    enabled: true,
-    extensions: ['js'],
-  },
-});
-```
-
-### Backend Source Maps
-
-For TypeScript Cloud Functions:
-
-```json
-// functions/tsconfig.json
-{
-  "compilerOptions": {
-    "sourceMap": true,
-    "inlineSources": true,
-    "sourceRoot": "/"
-  }
-}
-```
-
-```bash
-npx @sentry/cli sourcemaps upload \
-  --auth-token $SENTRY_AUTH_TOKEN \
-  --org your-org \
-  --project a3-functions \
-  --release "a3-functions@$VERSION" \
-  ./functions/lib/
-```
-
----
-## Best Practices for A3
-
-1. **Always set user context after auth** — enables grouping errors by user and identifying
-   affected users.
-
-2. **Use tags for filtering, extras for context.** Tags are indexed (searchable); extras are not.
-   Use tags for: company, role, feature area, function name. Use extras for: payloads, model
-   data, stack context.
-
-3. **Always `await Sentry.flush()` in Cloud Functions** before the function terminates.
-
-4. **Scrub PII in `beforeSend`** — SSN, bank accounts, passwords must never reach Sentry.
-
-5. **Use `withScope` for loop errors** — prevents context leaking between iterations.
-
-6. **Set meaningful transaction names** for performance monitoring. Default route names are
-   fine for frontend; backend needs explicit names.
-
-7. **Do not capture expected errors** — 401s, validation failures, user-facing errors should
-   NOT go to Sentry. Only capture unexpected server/infrastructure errors.
-
-8. **Rate limit in production** — use `tracesSampleRate` < 1.0 and `sampleRate` to avoid
-   overwhelming Sentry quota.
-
----
-## Quick Reference
+## Quick reference
 
 ```ts
-// Frontend
-import * as Sentry from '@sentry/ember';
+// frontend
+import { captureException, captureMessage } from '@sentry/ember';
+captureException(error);
+captureMessage('tma/memberships agency scope truncated …', 'warning');
 
-// Backend
-import * as Sentry from '@sentry/node';
+// backend
+import { captureException, getCurrentScope } from '@sentry/node';
+captureException(error);
+captureException(error, { tags: { … }, extra: { … } });
+getCurrentScope().setUser({ id, email });   // done for you by createHttpApp
 
-// Common API (both platforms)
-Sentry.captureException(error);
-Sentry.captureException(error, { tags: {}, extra: {} });
-Sentry.captureMessage('message', 'warning');
-Sentry.setUser({ id, email, username });
-Sentry.setUser(null);
-Sentry.setContext('name', { key: 'value' });
-Sentry.setTag('key', 'value');
-Sentry.setTags({ key1: 'v1', key2: 'v2' });
-Sentry.setExtra('key', value);
-Sentry.addBreadcrumb({ category, message, level, data });
-Sentry.withScope((scope) => { ... });
-Sentry.flush(timeoutMs);
+// backend audit trail (TMA memberships)
+import { recordTmaEvent } from '../../utils/tma-audit.js';
+recordTmaEvent('error', 'Membership Process Error', reason, { clientId, invoiceId });
 ```
+
+## Config by name (never copy values)
+
+- Frontend: `ENV['@sentry/ember'].config` in `config/environment.js` (DSN, `release` =
+  `<package version>+<git sha>`, `environment`, sample rates, `ignoreErrors`).
+- Backend: `SENTRY_DSN` in `functions/.env`.

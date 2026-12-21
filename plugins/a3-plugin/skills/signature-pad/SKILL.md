@@ -1,350 +1,174 @@
 ---
 name: signature-pad
-description: signature_pad v5 reference — electronic signature capture for enrollment forms and documents in A3
-version: 0.1.0
+description: signature_pad v5 in A3 — the EditorsSignature component (app/components/editors/signature.gts) that captures a user's saved signature on a canvas and stores it as a PNG data URL in the signature model's url attribute in Firestore; API notes for the installed version
+version: 0.2.0
 ---
 
-# signature_pad v5 Reference
+# signature_pad in A3
 
-## Package: signature_pad
+`signature_pad` 5.x is used in **one place**, `app/components/editors/signature.gts`
+(`EditorsSignature`). It lets a user draw a **saved signature** that belongs to their user
+record. It is not used for enrollment forms, PandaDoc, or anything that ends up in Cloud
+Storage.
 
-HTML5 canvas-based smooth signature drawing. Used in A3 for enrollment forms, compliance documents, and any workflow requiring electronic signatures.
+## Data model
 
-### Installation
+```ts
+// app/models/signature.ts
+export default class SignatureModel extends Model {
+  @belongsTo<UserModel>('user', { async: true, inverse: 'signatures' })
+  declare user: AsyncBelongsTo<UserModel>;
 
-```bash
-pnpm add signature_pad
-```
+  @attr('string') declare name: string;
+  @attr('string') declare url: string | null;   // PNG data URL from toDataURL()
 
-### Basic Import
-
-```typescript
-import SignaturePad from 'signature_pad';
-```
-
-## SignaturePad Constructor
-
-```typescript
-const canvas = document.querySelector<HTMLCanvasElement>('#signature-canvas');
-const signaturePad = new SignaturePad(canvas, {
-  // Drawing options
-  penColor: 'rgb(0, 0, 0)',         // Default: 'black'
-  backgroundColor: 'rgb(255, 255, 255)', // Default: 'rgba(0,0,0,0)' (transparent)
-  minWidth: 0.5,                     // Minimum stroke width in px
-  maxWidth: 2.5,                     // Maximum stroke width in px
-  velocityFilterWeight: 0.7,         // How much velocity affects width (0-1)
-  throttle: 16,                      // Max ms between points (~60fps)
-  minDistance: 5,                    // Min distance (px) between points
-  dotSize: 0,                       // Radius of dot on tap (0 = calculated from min/maxWidth)
-  compositeOperation: 'source-over', // Canvas composite operation
-});
-```
-
-### Options Detail
-
-| Option                 | Type   | Default                | Description                                          |
-|------------------------|--------|------------------------|------------------------------------------------------|
-| `penColor`             | string | `'black'`              | CSS color for the pen stroke                         |
-| `backgroundColor`      | string | `'rgba(0,0,0,0)'`     | Background color (set white for JPEG/PDF export)     |
-| `minWidth`             | number | `0.5`                  | Minimum line width                                   |
-| `maxWidth`             | number | `2.5`                  | Maximum line width                                   |
-| `velocityFilterWeight` | number | `0.7`                  | Weight for velocity smoothing                        |
-| `throttle`             | number | `16`                   | Throttle drawing to ms (0 = no throttle)             |
-| `minDistance`           | number | `5`                    | Minimum distance between points to record            |
-| `dotSize`              | number | `0`                    | Size of single-tap dots                              |
-| `compositeOperation`   | string | `'source-over'`        | Canvas globalCompositeOperation                      |
-
-## Core Methods
-
-### toDataURL — Export as Image
-
-```typescript
-// Export as PNG (default)
-const pngDataUrl = signaturePad.toDataURL();
-// => 'data:image/png;base64,...'
-
-// Export as JPEG with quality
-const jpegDataUrl = signaturePad.toDataURL('image/jpeg', 0.8);
-
-// Export as SVG
-const svgDataUrl = signaturePad.toDataURL('image/svg+xml');
-```
-
-### toSVG — Export as SVG String
-
-```typescript
-const svgString = signaturePad.toSVG();
-// Returns raw SVG markup: '<svg xmlns="..." ...>...</svg>'
-
-// With custom options
-const svgString = signaturePad.toSVG({ includeBackgroundColor: true });
-```
-
-### toData — Export Raw Point Data
-
-```typescript
-const pointGroups = signaturePad.toData();
-// Returns: PointGroup[] where each group is a stroke
-// Each point: { x: number, y: number, pressure: number, time: number }
-```
-
-### fromDataURL — Load from Image Data URL
-
-```typescript
-// Load a previously saved signature
-await signaturePad.fromDataURL(dataUrl);
-
-// With size options (scales the image)
-await signaturePad.fromDataURL(dataUrl, {
-  width: 400,
-  height: 200,
-  ratio: 1,   // Pixel ratio override
-});
-```
-
-**Important:** `fromDataURL` is async. Always await it before doing further operations.
-
-### fromData — Load from Point Data
-
-```typescript
-// Restore from saved point data
-signaturePad.fromData(pointGroups);
-
-// Append to existing drawing instead of replacing
-signaturePad.fromData(pointGroups, { clear: false });
-```
-
-### clear — Clear the Canvas
-
-```typescript
-signaturePad.clear();
-// Clears all strokes and resets to backgroundColor
-```
-
-### isEmpty — Check if Signed
-
-```typescript
-if (signaturePad.isEmpty()) {
-  alert('Please provide a signature before submitting.');
+  declare [Type]: 'signature';
 }
 ```
 
-### on / off — Enable/Disable Drawing
+- `url` holds the **`data:image/png;base64,…` string itself**, stored in the Firestore
+  `signatures` document. Nothing is uploaded to Cloud Storage.
+- `UserModel.signatures` is the `AsyncHasMany` the routes return.
+- `firestore.rules` `match /signatures/{signature}`: only the owner (`isOwner('user', …)`)
+  can create, update, or delete; admins can also read. Writes must use only the keys
+  `['user', 'name', 'url']`. A new field needs a rules change too (see the
+  `firestore-rules` skill) and an ability check in `app/abilities/signature.ts`.
 
-```typescript
-// Disable (read-only mode)
-signaturePad.off();
+Where signatures are managed:
 
-// Re-enable
-signaturePad.on();
-```
+| Route template | Who |
+|---|---|
+| `app/templates/authenticated/settings/signatures.gts` | The signed-in user (Settings → Signatures) |
+| `app/templates/admin/users/user/contracting/signatures.gts` | Admin viewing a user's contracting tab |
 
-## Event Callbacks
+Both use the usual list + modal editor pattern: `ListsSignature`
+(`app/components/lists/signature.gts`, shows each one as `<img src={{signature.url}}>`)
+and `ModalsEditor` wrapping `<EditorsSignature @model={{this.signature}} />`, with
+`@notify`/`@confirm` save/delete actions on `models.signature.actions.*` keys. Note:
+`message-signature` (email signature HTML) is a different model and doesn't use this
+library.
 
-```typescript
-signaturePad.addEventListener('beginStroke', (event) => {
-  // User started drawing a stroke
-  console.log('Stroke started');
-});
+## The component
 
-signaturePad.addEventListener('endStroke', (event) => {
-  // User finished a stroke
-  console.log('Stroke ended');
-  autoSave();
-});
+`EditorsSignature` extends the shared `Editor<SignatureModel>` base
+(`app/components/editors/-editor.gts`). It sets up the pad with an `ember-modifier`
+function modifier on the canvas and writes the data URL to the model after every stroke:
 
-signaturePad.addEventListener('beforeUpdateStroke', (event) => {
-  // Called before each point is added
-});
-
-signaturePad.addEventListener('afterUpdateStroke', (event) => {
-  // Called after each point is added
-});
-```
-
-## Canvas Setup and Resize Handling
-
-The canvas must be properly sized for high-DPI displays. Without this, signatures look blurry on retina screens and coordinates are wrong.
-
-```typescript
-function resizeCanvas(canvas: HTMLCanvasElement, signaturePad: SignaturePad) {
-  const ratio = Math.max(window.devicePixelRatio || 1, 1);
-  const width = canvas.offsetWidth;
-  const height = canvas.offsetHeight;
-
-  canvas.width = width * ratio;
-  canvas.height = height * ratio;
-
-  const ctx = canvas.getContext('2d');
-  ctx?.scale(ratio, ratio);
-
-  // Must clear after resize — canvas content is lost
-  signaturePad.clear();
-}
-
-// Initial setup
-resizeCanvas(canvas, signaturePad);
-
-// Handle window resize
-window.addEventListener('resize', () => {
-  // Save current data
-  const data = signaturePad.toData();
-  resizeCanvas(canvas, signaturePad);
-  // Restore data after resize
-  signaturePad.fromData(data);
-});
-```
-
-### ResizeObserver Pattern (preferred in A3)
-
-```typescript
-const observer = new ResizeObserver(() => {
-  const data = signaturePad.toData();
-  resizeCanvas(canvas, signaturePad);
-  signaturePad.fromData(data);
-});
-observer.observe(canvas.parentElement!);
-
-// Cleanup
-observer.disconnect();
-```
-
-## Ember Component Integration Pattern
-
-A3 wraps signature_pad in a Glimmer component:
-
-```typescript
-// app/components/signature-capture.gts
-import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
+```gts
 import { modifier } from 'ember-modifier';
 import SignaturePad from 'signature_pad';
+import Editor from './-editor';
+import type SignatureModel from 'a3/models/signature';
 
-interface SignatureCaptureSignature {
-  Args: {
-    onSave: (dataUrl: string) => void;
-    existingSignature?: string;
-    readonly?: boolean;
-    penColor?: string;
+export default class EditorsSignature extends Editor<SignatureModel> {
+  signaturePad?: SignaturePad;
+
+  setup = modifier<{ Element: HTMLCanvasElement }>((element) => {
+    const signaturePad = new SignaturePad(element);
+    this.signaturePad = signaturePad;
+
+    signaturePad.addEventListener('endStroke', () => {
+      this.setUrl();
+    });
+  });
+
+  undo = () => {
+    if (!this.signaturePad) {
+      return;
+    }
+    const data = this.signaturePad.toData();
+    if (data.length) {
+      data.pop();
+      this.signaturePad.fromData(data);
+      this.setUrl();
+    }
   };
-  Element: HTMLCanvasElement;
-}
 
-export default class SignatureCapture extends Component<SignatureCaptureSignature> {
-  @tracked signaturePad: SignaturePad | null = null;
-  @tracked hasSignature = false;
-
-  setupPad = modifier((canvas: HTMLCanvasElement) => {
-    const pad = new SignaturePad(canvas, {
-      penColor: this.args.penColor ?? 'rgb(0, 0, 0)',
-      backgroundColor: 'rgb(255, 255, 255)',
-      minWidth: 0.5,
-      maxWidth: 2.5,
-    });
-
-    this.signaturePad = pad;
-
-    // High-DPI setup
-    const ratio = Math.max(window.devicePixelRatio || 1, 1);
-    canvas.width = canvas.offsetWidth * ratio;
-    canvas.height = canvas.offsetHeight * ratio;
-    canvas.getContext('2d')?.scale(ratio, ratio);
-
-    // Load existing signature if provided
-    if (this.args.existingSignature) {
-      pad.fromDataURL(this.args.existingSignature);
-      this.hasSignature = true;
-    }
-
-    if (this.args.readonly) {
-      pad.off();
-    }
-
-    pad.addEventListener('endStroke', () => {
-      this.hasSignature = !pad.isEmpty();
-    });
-
-    // Cleanup
-    return () => {
-      pad.off();
-    };
-  });
-
-  @action clear() {
+  clear = () => {
     this.signaturePad?.clear();
-    this.hasSignature = false;
-  }
+    this.setUrl();
+  };
 
-  @action save() {
-    if (this.signaturePad && !this.signaturePad.isEmpty()) {
-      const dataUrl = this.signaturePad.toDataURL('image/png');
-      this.args.onSave(dataUrl);
+  private setUrl = () => {
+    const { signaturePad } = this;
+    if (!signaturePad) {
+      return;
     }
-  }
+    if (signaturePad.isEmpty()) {
+      this.args.model.url = null;
+    } else {
+      const data = signaturePad.toDataURL();
+      this.args.model.url = data;
+    }
+  };
+
+  // <template> … see below
 }
 ```
 
-## Saving Signatures to Cloud Storage
+Template details that matter (see the file for the full template):
 
-A3 pattern for persisting signatures via Firebase Cloud Storage:
+- The canvas only renders while `{{#if @model.isNew}}`. A saved signature can be renamed
+  but not redrawn; to change the drawing, delete it and create a new one.
+- The canvas has a fixed size in attributes (`width="700" height="200"`). It has
+  `tw:cursor-crosshair tw:border tw:border-gray-200 tw:rounded-lg`, inside a
+  `.signature-body tw:touch-none` wrapper so touch drawing doesn't scroll the page. A
+  scoped `<style>` sets the canvas background to `var(--bs-body-bg)`.
+- Clear and Undo are `buttonSet.button`s in a DS `ButtonSet`. Undo uses `faRotateLeft`.
+  Labels come from `t "buttons.clear"` / `t "buttons.undo"`, and the prompt from
+  `t "components.editors.signature.signBelow"` ("Sign Below").
+- The name field is a DS `FormInput` bound to `@model.name` with `data-test-name`. The
+  canvas has `data-test-url`.
 
-```typescript
-import { getStorage, ref, uploadString, getDownloadURL } from 'firebase/storage';
+## signature_pad 5 API (installed 5.1.x)
 
-async function saveSignatureToStorage(
-  dataUrl: string,
-  path: string // e.g. 'signatures/{userId}/{documentId}.png'
-): Promise<string> {
-  const storage = getStorage();
-  const storageRef = ref(storage, path);
+```ts
+import SignaturePad, { type PointGroup } from 'signature_pad';
 
-  // Upload the base64 data URL directly
-  const snapshot = await uploadString(storageRef, dataUrl, 'data_url', {
-    contentType: 'image/png',
-    customMetadata: {
-      signedAt: new Date().toISOString(),
-    },
+async function demo(canvas: HTMLCanvasElement, groups: PointGroup[], url: string) {
+  const pad = new SignaturePad(canvas, {
+    penColor: 'black', // default
+    backgroundColor: 'rgba(0,0,0,0)', // default: transparent
+    // also: minWidth, maxWidth, dotSize, minDistance, throttle,
+    // velocityFilterWeight, compositeOperation, canvasContextOptions
   });
 
-  // Get the download URL for later retrieval
-  const downloadUrl = await getDownloadURL(snapshot.ref);
-  return downloadUrl;
-}
-
-// Usage in form submission
-const dataUrl = signaturePad.toDataURL();
-const signatureUrl = await saveSignatureToStorage(
-  dataUrl,
-  `signatures/${userId}/${enrollmentId}.png`
-);
-
-// Save URL reference in Firestore document
-await updateDoc(doc(db, 'enrollments', enrollmentId), {
-  signatureUrl,
-  signedAt: serverTimestamp(),
-});
-```
-
-## Converting Data URL to Blob (for file uploads)
-
-```typescript
-function dataUrlToBlob(dataUrl: string): Blob {
-  const [header, base64] = dataUrl.split(',');
-  const mime = header.match(/:(.*?);/)?.[1] || 'image/png';
-  const binary = atob(base64);
-  const array = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    array[i] = binary.charCodeAt(i);
-  }
-  return new Blob([array], { type: mime });
+  pad.toDataURL(); // PNG data URL (default type)
+  pad.toDataURL('image/jpeg', 0.8); // JPEG + quality
+  pad.toDataURL('image/svg+xml'); // SVG data URL
+  pad.toSVG(); // SVG markup string
+  pad.toData(); // PointGroup[] (the strokes)
+  pad.fromData(groups, { clear: true }); // redraw from strokes
+  await pad.fromDataURL(url); // draw an image (returns a Promise)
+  pad.clear();
+  pad.isEmpty();
+  pad.off(); // stop listening for input
+  pad.on(); // listen again
+  pad.redraw();
 }
 ```
 
-## Common Pitfalls
+Events are DOM-style: `pad.addEventListener(name, listener)` with `'beginStroke'`,
+`'endStroke'`, `'beforeUpdateStroke'`, `'afterUpdateStroke'`. There are no `onBegin`/`onEnd`
+options in v5.
 
-1. **Transparent background:** Default background is transparent. If embedding in a PDF or saving as JPEG, set `backgroundColor: 'rgb(255, 255, 255)'`.
-2. **Canvas sizing:** Always set `canvas.width` and `canvas.height` in JavaScript, not just CSS. CSS-only sizing makes drawing coordinates wrong.
-3. **High-DPI blur:** Without the devicePixelRatio scaling, signatures look blurry on retina displays.
-4. **isEmpty after fromDataURL:** `isEmpty()` returns true even after `fromDataURL` because it only tracks drawn strokes. Use `fromData` or track loading state separately.
-5. **Memory:** Large canvases (e.g., 4000x2000) consume significant memory. Keep canvas size reasonable.
+## Gotchas
+
+- **Background is transparent by default.** A3 saves a transparent PNG and displays it on
+  the page background. Set `backgroundColor` if the image will be placed somewhere that
+  needs a solid fill (JPEG export, PDFs).
+- **Set the canvas size with attributes, not CSS.** If CSS scales the canvas, strokes
+  are offset from the pointer. A3 sets fixed `width`/`height` attributes and doesn't
+  rescale for devicePixelRatio. If you add DPR scaling, call `clear()`/`fromData()` after
+  resizing, because resizing a canvas wipes it.
+- **A loaded image is not strokes.** `fromDataURL()` sets `isEmpty()` to `false` but adds
+  nothing to `toData()`. `fromData(groups)` clears by default (`{ clear: true }`), so A3's
+  undo (`toData().pop()` + `fromData()`) would erase a preloaded image. A3 never preloads
+  one, because the canvas only renders for new records. Use `redraw()` if you need to keep
+  it.
+- **The image is stored inline.** The data URL lives in the Firestore doc, and Firestore
+  docs are capped at 1 MiB. Keep that in mind before you raise the canvas size, export at
+  high DPR, or switch to SVG with embedded data.
+- **Testing**: `tests/integration/components/editors/signature-test.gts` renders the
+  editor with `store.createRecord<SignatureModel>('signature', {})` and asserts "Sign
+  Below". Drawing isn't simulated. CI runs the tests.

@@ -1,430 +1,162 @@
 ---
 name: pdf-tools
-description: PDF generation and viewing reference — pdf-lib for creating/modifying PDFs, pdfjs-dist for viewing/rendering PDFs in A3
-version: 0.1.0
+description: PDF handling in A3 — the app/services/pdf.ts service that wraps pdfjs-dist 5 (text extraction and page counts, worker via Vite ?worker) and pdf-lib (create, merge, add text/images, export as a data URI for download); its callers and how to extend it
+version: 0.2.0
 ---
 
-# PDF Tools Reference
+# PDF tools in A3
 
-A3 uses two complementary PDF libraries:
-- **pdf-lib** — Create, modify, and fill PDF documents (write-side)
-- **pdfjs-dist** — Render and extract text from PDFs (read-side)
+All PDF work in A3 goes through **one frontend service, `app/services/pdf.ts`**
+(`@service declare pdf: Pdf;`, registered as `service:pdf`). It uses two libraries:
 
-## pdf-lib
+| Library (installed) | Used for | Methods on the service |
+|---|---|---|
+| `pdfjs-dist` 5.x | Reading: text extraction, page count | `extractText(file)`, `countPages(file)` |
+| `pdf-lib` 1.17 | Writing: create, merge, draw text/images, export | `createDoc()`, `downloadDocs(values)`, `mergeDocs(docs, { cover })`, `addTextToDoc(doc, lines)`, `addImageToDoc(doc, url)`, `exportDoc(doc)` |
 
-### Installation
+What A3 does **not** do with PDFs: no AcroForm filling (`getForm()` is never called), no
+canvas rendering or text layers with pdf.js, no custom fonts/fontkit, and no PDF
+libraries in `functions/`. Stored PDFs are **viewed** with the browser's built-in viewer
+through an `<object>` in `app/components/file-inspector.gts`, not with pdf.js.
 
-```bash
-pnpm add pdf-lib
+## Setup — pdf.js worker via Vite `?worker`
+
+The worker is set up once, at module scope in the service:
+
+```ts
+import * as pdfjs from 'pdfjs-dist';
+import pdfjsWorker from 'pdfjs-dist/build/pdf.worker?worker';
+import type { TextItem } from 'pdfjs-dist/types/src/display/api';
+
+pdfjs.GlobalWorkerOptions.workerPort = new pdfjsWorker();
 ```
 
-### Creating a New PDF
-
-```typescript
-import { PDFDocument, rgb, StandardFonts, PageSizes } from 'pdf-lib';
-
-const pdfDoc = await PDFDocument.create();
-
-// Add a blank page (Letter size by default)
-const page = pdfDoc.addPage(PageSizes.Letter); // [612, 792]
-// Or custom size: pdfDoc.addPage([600, 400])
-
-const { width, height } = page.getSize();
-```
-
-### Drawing Text
-
-```typescript
-// Embed a standard font
-const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
-const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-
-page.drawText('Hello World', {
-  x: 50,
-  y: height - 50,    // PDF origin is bottom-left
-  size: 24,
-  font: boldFont,
-  color: rgb(0, 0, 0),
-  maxWidth: width - 100,
-  lineHeight: 28,
-  opacity: 1,
-});
-
-// Multi-line text: drawText handles line breaks with maxWidth
-page.drawText('This is a longer paragraph that will wrap automatically when maxWidth is set.', {
-  x: 50,
-  y: height - 100,
-  size: 12,
-  font,
-  color: rgb(0.2, 0.2, 0.2),
-  maxWidth: width - 100,
-  lineHeight: 16,
-});
-```
-
-### Drawing Shapes
-
-```typescript
-// Rectangle
-page.drawRectangle({
-  x: 50,
-  y: height - 200,
-  width: 200,
-  height: 50,
-  color: rgb(0.95, 0.95, 0.95),
-  borderColor: rgb(0.8, 0.8, 0.8),
-  borderWidth: 1,
-});
-
-// Line
-page.drawLine({
-  start: { x: 50, y: height - 250 },
-  end: { x: width - 50, y: height - 250 },
-  thickness: 1,
-  color: rgb(0.8, 0.8, 0.8),
-});
-
-// Circle
-page.drawCircle({
-  x: 100,
-  y: 400,
-  size: 25,
-  color: rgb(0.1, 0.5, 0.8),
-});
-```
-
-### Embedding Images
-
-```typescript
-// From bytes
-const pngImageBytes = await fetch('/logo.png').then((r) => r.arrayBuffer());
-const pngImage = await pdfDoc.embedPng(pngImageBytes);
-// or: const jpgImage = await pdfDoc.embedJpg(jpgBytes);
-
-const pngDims = pngImage.scale(0.5); // Scale to 50%
-
-page.drawImage(pngImage, {
-  x: 50,
-  y: height - 150,
-  width: pngDims.width,
-  height: pngDims.height,
-});
-
-// Embed from base64 data URL (e.g., signature)
-const base64 = signatureDataUrl.split(',')[1];
-const signatureBytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-const signatureImage = await pdfDoc.embedPng(signatureBytes);
-
-page.drawImage(signatureImage, {
-  x: 50,
-  y: 100,
-  width: 200,
-  height: 60,
-});
-```
-
-### Custom Fonts
-
-```typescript
-import { fontkit } from '@pdf-lib/fontkit';
-
-pdfDoc.registerFontkit(fontkit);
-
-const fontBytes = await fetch('/fonts/Roboto-Regular.ttf').then((r) => r.arrayBuffer());
-const customFont = await pdfDoc.embedFont(fontBytes);
-
-page.drawText('Custom font text', {
-  font: customFont,
-  size: 14,
-});
-```
-
-### Form Filling
-
-A3 uses this extensively for pre-filling enrollment and compliance PDFs.
-
-```typescript
-// Load an existing PDF with form fields
-const existingPdfBytes = await fetch('/templates/enrollment.pdf').then((r) => r.arrayBuffer());
-const pdfDoc = await PDFDocument.load(existingPdfBytes);
-
-const form = pdfDoc.getForm();
-
-// Text fields
-const nameField = form.getTextField('applicant_name');
-nameField.setText('John Doe');
-
-const addressField = form.getTextField('address');
-addressField.setText('123 Main St, Springfield, IL 62701');
-
-// Checkbox
-const agreeField = form.getCheckBox('agree_terms');
-agreeField.check();
-
-// Dropdown
-const stateField = form.getDropdown('state');
-stateField.select('Illinois');
-
-// Radio group
-const planField = form.getRadioGroup('plan_type');
-planField.select('premium');
-
-// Flatten form fields (make non-editable)
-form.flatten();
-
-const filledPdfBytes = await pdfDoc.save();
-```
-
-### Getting All Form Fields
-
-```typescript
-const form = pdfDoc.getForm();
-const fields = form.getFields();
-
-fields.forEach((field) => {
-  const name = field.getName();
-  const type = field.constructor.name; // PDFTextField, PDFCheckBox, etc.
-  console.log(`${name}: ${type}`);
-});
-```
-
-### Merging PDFs
-
-```typescript
-const pdf1Bytes = await fetch('/doc1.pdf').then((r) => r.arrayBuffer());
-const pdf2Bytes = await fetch('/doc2.pdf').then((r) => r.arrayBuffer());
-
-const pdf1 = await PDFDocument.load(pdf1Bytes);
-const pdf2 = await PDFDocument.load(pdf2Bytes);
-
-const mergedPdf = await PDFDocument.create();
-
-// Copy all pages from pdf1
-const pdf1Pages = await mergedPdf.copyPages(pdf1, pdf1.getPageIndices());
-pdf1Pages.forEach((page) => mergedPdf.addPage(page));
-
-// Copy specific pages from pdf2 (e.g., first two pages)
-const pdf2Pages = await mergedPdf.copyPages(pdf2, [0, 1]);
-pdf2Pages.forEach((page) => mergedPdf.addPage(page));
-
-const mergedBytes = await mergedPdf.save();
-```
-
-### Modifying Existing PDFs
-
-```typescript
-const pdfBytes = await fetch('/existing.pdf').then((r) => r.arrayBuffer());
-const pdfDoc = await PDFDocument.load(pdfBytes);
-
-// Get existing page
-const pages = pdfDoc.getPages();
-const firstPage = pages[0];
-
-// Add watermark
-firstPage.drawText('DRAFT', {
-  x: 200,
-  y: 400,
-  size: 80,
-  font: await pdfDoc.embedFont(StandardFonts.HelveticaBold),
-  color: rgb(0.9, 0.1, 0.1),
-  opacity: 0.15,
-  rotate: { angle: 45, type: 0 }, // degrees
-});
-
-// Set metadata
-pdfDoc.setTitle('Enrollment Form');
-pdfDoc.setAuthor('A3 Platform');
-pdfDoc.setCreationDate(new Date());
-```
-
-### Saving the PDF
-
-```typescript
-// As Uint8Array
-const pdfBytes = await pdfDoc.save();
-
-// Trigger browser download
-const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-const url = URL.createObjectURL(blob);
-const link = document.createElement('a');
-link.href = url;
-link.download = 'enrollment.pdf';
-link.click();
-URL.revokeObjectURL(url);
-
-// Upload to Cloud Storage
-import { getStorage, ref, uploadBytes } from 'firebase/storage';
-const storageRef = ref(getStorage(), `documents/${docId}.pdf`);
-await uploadBytes(storageRef, pdfBytes, { contentType: 'application/pdf' });
-```
-
----
-
-## pdfjs-dist (PDF.js)
-
-Mozilla's PDF rendering library. A3 uses it for in-browser PDF viewing.
-
-### Installation
-
-```bash
-pnpm add pdfjs-dist
-```
-
-### Worker Setup
-
-PDF.js requires a web worker for parsing. Configure the worker source:
-
-```typescript
-import * as pdfjsLib from 'pdfjs-dist';
-
-// Point to the worker file
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-  'pdfjs-dist/build/pdf.worker.mjs',
-  import.meta.url
-).toString();
-
-// Or use CDN
-pdfjsLib.GlobalWorkerOptions.workerSrc =
-  `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
-```
-
-### Loading a Document
-
-```typescript
-// From URL
-const loadingTask = pdfjsLib.getDocument('/path/to/document.pdf');
-const pdf = await loadingTask.promise;
-
-// From ArrayBuffer
-const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-
-// From base64
-const pdf = await pdfjsLib.getDocument({ data: atob(base64String) }).promise;
-
-console.log(`Pages: ${pdf.numPages}`);
-```
-
-### Rendering a Page to Canvas
-
-```typescript
-const pageNumber = 1;
-const page = await pdf.getPage(pageNumber);
-
-const scale = 1.5;
-const viewport = page.getViewport({ scale });
-
-const canvas = document.createElement('canvas');
-const context = canvas.getContext('2d')!;
-canvas.width = viewport.width;
-canvas.height = viewport.height;
-
-const renderContext = {
-  canvasContext: context,
-  viewport,
-};
-
-await page.render(renderContext).promise;
-// Canvas now contains the rendered page
-```
-
-### Rendering All Pages
-
-```typescript
-async function renderAllPages(pdf: pdfjsLib.PDFDocumentProxy, container: HTMLElement) {
-  for (let i = 1; i <= pdf.numPages; i++) {
-    const page = await pdf.getPage(i);
-    const viewport = page.getViewport({ scale: 1.5 });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    canvas.style.marginBottom = '10px';
-
-    const context = canvas.getContext('2d')!;
-    await page.render({ canvasContext: context, viewport }).promise;
-
-    container.appendChild(canvas);
+The `?worker` import is typed by `"vite/client"` in `tsconfig.json` `types`. Don't add a
+`workerSrc` CDN URL or copy the worker into `public/`. Import `pdfjs-dist` only from this
+service.
+
+## Reading PDFs (pdf.js)
+
+```ts
+async extractText(file: File): Promise<string | null> {
+  if (file.type !== 'application/pdf') {
+    return null;
   }
+  const data = await file.arrayBuffer();
+  const doc = await pdfjs.getDocument({ data }).promise;
+  const pages = await Promise.all(
+    Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)),
+  );
+  const texts = await Promise.all(pages.map((page) => page.getTextContent()));
+  return texts
+    .map(({ items }) => items.map((item) => (item as TextItem).str).join(''))
+    .join('');
 }
 ```
 
-### Text Extraction
+Both read methods take a local `File`/`Blob` (a file picked before upload) and return a
+sentinel for non-PDFs (`null` from `extractText`, `-1` from `countPages`). Check for the
+sentinel; don't expect an exception.
 
-```typescript
-const page = await pdf.getPage(1);
-const textContent = await page.getTextContent();
+Callers:
 
-const text = textContent.items
-  .filter((item): item is { str: string } => 'str' in item)
-  .map((item) => item.str)
-  .join(' ');
+| Caller | What it does |
+|---|---|
+| `app/models/enrollment-file.ts`, `app/models/statement-file.ts` | Override `save()`: if `this.url instanceof File`, store `extractText()` in the `keywords` attr (errors swallowed), then `super.save()` |
+| `app/controllers/authenticated/enrollments/new.ts` | `countPages(firstFile.url as File)`; sets `enrollment.isFlagged = true` when fewer than 4 pages |
 
-console.log(text);
-```
+## Writing PDFs (pdf-lib)
 
-### Text Layer (for selectable text overlay)
+The flow is always: build or load `PDFDocument`s → `exportDoc()` (a
+`saveAsBase64({ dataUri: true })` string) → `download(data, name)` from
+`a3/utils/download` (creates an `<a download>` and clicks it).
 
-```typescript
-import { TextLayer } from 'pdfjs-dist';
+`downloadDocs()` reads stored files with **`storageBytes(value)` from
+`a3/utils/storage-file`, not `fetch`**, so path-backed files are read as the signed-in
+user through `storage.rules` (legacy download URLs are still fetched). Use the same helper
+for any new code that loads stored PDFs.
 
-const textContent = await page.getTextContent();
-const textLayer = new TextLayer({
-  textContentSource: textContent,
-  container: textLayerDiv,
-  viewport,
-});
-await textLayer.render();
-```
+Real callers:
 
-## A3 PDF Service Pattern
+- `EnrollmentModel.download(coverLines?)` (`app/models/enrollment.ts`) keeps the PDF
+  files, merges them, and puts an optional text cover page first:
 
-A3 centralizes PDF operations in an Ember service:
+  ```ts
+  const pdfDocs = await this.pdf.downloadDocs(urls);
 
-```typescript
-// app/services/pdf.ts
-import Service from '@ember/service';
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
-import * as pdfjsLib from 'pdfjs-dist';
-
-export default class PdfService extends Service {
-  async fillTemplate(templateUrl: string, data: Record<string, string>): Promise<Uint8Array> {
-    const templateBytes = await fetch(templateUrl).then((r) => r.arrayBuffer());
-    const pdfDoc = await PDFDocument.load(templateBytes);
-    const form = pdfDoc.getForm();
-
-    for (const [fieldName, value] of Object.entries(data)) {
-      try {
-        const field = form.getTextField(fieldName);
-        field.setText(value);
-      } catch {
-        // Field not found — skip
-      }
-    }
-
-    form.flatten();
-    return pdfDoc.save();
+  let options = undefined;
+  if (coverLines) {
+    let cover = await this.pdf.createDoc();
+    cover = this.pdf.addTextToDoc(cover, coverLines);
+    options = { cover };
   }
 
-  async renderPreview(pdfBytes: Uint8Array, canvas: HTMLCanvasElement, pageNum = 1) {
-    const pdf = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
-    const page = await pdf.getPage(pageNum);
-    const viewport = page.getViewport({ scale: 1.0 });
+  const pdfDoc = await this.pdf.mergeDocs(pdfDocs, options);
+  const data = await this.pdf.exportDoc(pdfDoc);
+  download(data, name);
+  ```
 
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
+  Controllers call it inside `@loading`/`@notify` decorators, e.g.
+  `app/controllers/admin/enrollments/enrollment.ts`:
 
-    await page.render({
-      canvasContext: canvas.getContext('2d')!,
-      viewport,
-    }).promise;
+  ```ts
+  @action
+  @loading(tKey('models.enrollment.actions.download.loading'))
+  @notify(
+    tKey('models.enrollment.actions.download.success'),
+    tKey('models.enrollment.actions.download.error'),
+  )
+  async download(enrollment: EnrollmentModel) {
+    const coverLines = await this.createCoverSheet();
+    await enrollment.download(coverLines);
   }
+  ```
+
+- `downloadContract` in `app/templates/admin/users/user.gts` builds a text-only PDF of
+  the user's contracting details (`createDoc` → `addTextToDoc` → `addImageToDoc` for the
+  check image, errors ignored → `exportDoc` → `download`).
+
+`addTextToDoc` writes 12pt lines, 50 per page, with a 16pt left margin, and adds pages as
+needed. `addImageToDoc` fetches a PNG/JPEG URL and centres it at 50% scale on a new page.
+
+## Extending
+
+Add a method to `app/services/pdf.ts` instead of importing `pdf-lib`/`pdfjs-dist`
+somewhere else. The unit test `tests/unit/services/pdf-test.ts` checks every method name
+(`'mergeDocs' in service`) and tests `countPages` against the fixture
+`public/assets/statement-key.pdf` (2 pages). Add the new method name and a case there.
+Tests run in CI, not locally.
+
+pdf-lib basics for new methods (pdf-lib 1.17 API):
+
+```ts
+import { PDFDocument, PageSizes, StandardFonts, rgb } from 'pdf-lib';
+
+async function titledCopy(source: PDFDocument, title: string): Promise<string> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage(PageSizes.Letter); // addPage() with no arg is A4
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  page.drawText(title, {
+    x: 16,
+    y: page.getHeight() - 32,
+    size: 12,
+    font,
+    color: rgb(0, 0, 0),
+  });
+  const copied = await doc.copyPages(source, source.getPageIndices());
+  copied.forEach((p) => doc.addPage(p));
+  return doc.saveAsBase64({ dataUri: true });
 }
 ```
 
-## Common Pitfalls
+## Gotchas
 
-1. **PDF coordinate system:** Origin is bottom-left, not top-left. Y increases upward.
-2. **Font embedding:** Standard fonts work without fontkit. Custom fonts (TTF/OTF) require `@pdf-lib/fontkit`.
-3. **Form field names:** Must match exactly. Use `form.getFields()` to discover names.
-4. **pdfjs-dist worker:** Always configure the worker before calling `getDocument`. Missing worker causes silent failures.
-5. **Memory:** Large PDFs (100+ pages) can consume significant memory when rendered. Render pages on demand, not all at once.
+- **Coordinates start at the bottom left.** `y` counts up from the bottom of the page,
+  which is why the service uses `page.getHeight() - …`.
+- **Standard fonts are WinAnsi only.** `drawText` with a standard font throws on
+  characters it can't encode (emoji, many non-Latin scripts). Clean up user-entered text
+  before you put it in `addTextToDoc`.
+- **`exportDoc` returns a data URI**, not bytes. It goes straight into
+  `download(data, name)`; don't wrap it in a `Blob` again.
+- **Large merges run in the browser.** `downloadDocs` loads every file into memory one
+  after another. Keep bundles to one record's files.

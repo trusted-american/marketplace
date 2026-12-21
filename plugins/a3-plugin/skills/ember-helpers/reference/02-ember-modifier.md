@@ -1,95 +1,38 @@
 ## @ember/modifier
 
-### `on` — DOM Event Listener Modifier
+### `on` — DOM event listener
 
-**Import:** `import { on } from '@ember/modifier';`
+`import { on } from '@ember/modifier';`
 
-**Template signature:**
-```hbs
-<element {{on "eventName" this.handler}} />
-<element {{on "eventName" (fn this.handler arg)}} />
-```
+Adds a listener that is removed with the element. Handlers are arrow-function fields (or
+`@action` methods), so `this` is bound.
 
-**What it does:** Attaches a DOM event listener to the element. The listener is automatically
-removed when the element is destroyed. This is the standard way to handle DOM events in
-modern Ember / Glimmer templates.
-
-**Supported events (commonly used in A3):**
-- Mouse: `click`, `dblclick`, `mousedown`, `mouseup`, `mouseenter`, `mouseleave`, `mousemove`
-- Keyboard: `keydown`, `keyup`, `keypress`
-- Form: `input`, `change`, `submit`, `focus`, `blur`, `focusin`, `focusout`
-- Touch: `touchstart`, `touchmove`, `touchend`
-- Drag: `dragstart`, `dragover`, `dragend`, `drop`
-- Scroll: `scroll`
-- Clipboard: `copy`, `paste`
-
-**A3 patterns:**
-
-Basic click handler:
 ```gts
-import { on } from '@ember/modifier';
-
-<template>
-  <button {{on "click" @onClick}} type="button">
-    {{@label}}
-  </button>
-</template>
-```
-
-Form submission with prevention:
-```gts
-import Component from '@glimmer/component';
-import { on } from '@ember/modifier';
-
-export default class MyForm extends Component {
-  handleSubmit = (event: SubmitEvent) => {
+// app/components/banners/impersonation.gts (abridged)
+export default class BannersImpersonation extends Component<BannersImpersonationSignature> {
+  click = (event: Event) => {
     event.preventDefault();
-    // process form
+    this.args.onClick();
   };
 
   <template>
-    <form {{on "submit" this.handleSubmit}}>
-      {{yield}}
-      <button type="submit">Save</button>
-    </form>
+    <a href="#" class="text-reset" data-test-deimpersonate {{on "click" this.click}}>
+      {{t "components.banners.impersonation.message"}}
+    </a>
   </template>
 }
 ```
 
-Keyboard shortcuts:
-```gts
-<template>
-  <div {{on "keydown" this.handleKeyDown}} tabindex="0">
-    {{yield}}
-  </div>
-</template>
-```
+- On DS components, `{{on}}` goes on the component and lands on its root element:
+  `<Button @label={{t "buttons.signOut"}} @color="primary" {{on "click" this.reload}} />`.
+- With arguments: `{{on "click" (fn this.select client)}}`.
+- Options as named args: `{{on "scroll" this.onScroll passive=true}}`, `once=true`,
+  `capture=true`.
+- Form submit: A3's `Form` component (`app/components/form.gts`) owns
+  `{{on "submit" this.submit}}`, validation (`@checkValidity`), and calls `@onSave` — use it
+  instead of a hand-rolled `<form>`.
+- App-wide keyboard shortcuts use `ember-keyboard` (`on-key`) — see
+  `ember-keyboard-sortable`; a plain `{{on "keydown" …}}` is fine for element-local keys.
 
-Multiple events on the same element:
-```gts
-<template>
-  <div
-    {{on "mouseenter" this.showTooltip}}
-    {{on "mouseleave" this.hideTooltip}}
-    {{on "focus" this.showTooltip}}
-    {{on "blur" this.hideTooltip}}
-  >
-    {{@content}}
-  </div>
-</template>
-```
-
-**Event modifier options:**
-The `on` modifier accepts an options hash as the third argument:
-```hbs
-{{on "click" this.handler capture=true}}
-{{on "scroll" this.handleScroll passive=true}}
-{{on "click" this.handler once=true}}
-```
-
-**Common mistakes:**
-- Using `{{action}}` modifier instead of `{{on}}` — `action` is legacy, always use `on`.
-- Forgetting `event.preventDefault()` on form submits and link clicks.
-- Not using `passive: true` on scroll/touch handlers, which hurts performance.
-
----
+Other modifiers come from `ember-modifier` (`app/modifiers/autofocus.ts`) or the DS
+(`tooltip`, `collapse`, `dropdown` from `@trusted-american/ember`).

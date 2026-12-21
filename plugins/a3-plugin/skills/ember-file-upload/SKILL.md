@@ -1,271 +1,140 @@
 ---
 name: ember-file-upload
-description: ember-file-upload reference — file upload with drag-drop, progress tracking, and Cloud Storage integration in A3
-version: 0.1.0
+description: File uploads in A3. A DS FormFileInput or FormFileDropzone puts a File on a model attr, then the model's save() calls uploadFile(record, attr, path, { storePath }) from app/models/file.ts to write it to Cloud Storage. Covers FileModel subclasses and storesPath for PHI, storage-file reads, the selectFiles test helper, and what ember-file-upload 9.5 actually exports
+version: 0.2.0
 ---
 
+# File uploads in A3
 
-# ember-file-upload Reference
+A3 does **not** use ember-file-upload's queue or HTTP upload. The flow is:
 
-## How to use this skill
+1. A DS input (`FormFileInput` or `FormFileDropzone`) hands you a native `File`.
+2. You put that `File` on a model attribute (typed `string | File`), or create a file record with it.
+3. The model's `save()` calls `uploadFile()` from `app/models/file.ts`. It uploads with the Firebase Storage SDK (`uploadBytes`) and replaces the `File` with a string before the Firestore save.
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+`ember-file-upload` 9.5 is reached only through the design system's `FormFileDropzone` and the `selectFiles` test helper. Its v9 package exports `Queue`, `UploadFile`, `FileQueueService`, `FileSource`, `FileState`, `DEFAULT_QUEUE`, and `uploadHandler` from the root, and the `FileDropzone` component and `fileQueue` helper by path. There is no `FileUpload` component and no `file-upload` path, and A3 code never imports any of these.
 
-| File | Covers |
-|------|--------|
-| `reference/04-filedropzone-component.md` | FileDropzone Component |
-| `reference/06-file-validation.md` | File Validation |
-| `reference/07-upload-to-firebase-cloud-storage-a3-pattern.md` | Upload to Firebase Cloud Storage (A3 Pattern) |
-| `reference/11-full-component-example.md` | Full Component Example |
+## Inputs (design system)
 
-## Overview
+```ts
+import { FormFileDropzone, FormFileInput } from '@trusted-american/ember';
+```
 
-`ember-file-upload` provides file upload components with drag-and-drop support, upload progress tracking, file validation, and queue management. A3 uses it for uploading documents (PDFs, images, CSVs) to Firebase Cloud Storage, with wrappers in the `@trusted-american/ember` design system: `Form::FileInput` and `Form::FileDropzone`.
+| Component | Args | Use |
+|---|---|---|
+| `FormFileInput` | `FormInputArgs` (`@label`, `@id`, `@requiredLabel`, …) + `@onChange: (file: File) => void`. Element is the `<input type=file>`, so `accept="image/*"` etc. go on as attributes | One file into one attr. Plain `<input>`, no ember-file-upload |
+| `FormFileDropzone` | `@titleLabel`, `@subtitleLabel`, `@activeTitleLabel` (required), `@onCreate: (file: File) => void`, `@accept?`, `@multiple?` (defaults to multiple) | Drag-drop many files. Wraps ember-file-upload's `FileDropzone` + `fileQueue` and calls `@onCreate` once per file |
 
-**Package**: `ember-file-upload`
-**Version**: 8.x (Ember 5+ compatible, Glimmer components)
-**Import**: `import { FileUpload, FileDropzone, Queue } from 'ember-file-upload';`
-## Core Concepts
+### Single file on a record attr
 
-### File Queue
+The model (`app/models/brand.ts`):
 
-All file uploads go through a **queue**. The queue tracks files across their lifecycle: queued, uploading, uploaded, failed. You create a queue with the `file-queue` helper or service.
+```ts
+import { waitFor } from '@ember/test-waiters';
+import { tracked } from '@glimmer/tracking';
+import { attr } from '@warp-drive/legacy/model';
+import Model from './-model';
+import { deleteFile, uploadFile } from './file';
 
-```typescript
-import { service } from '@ember/service';
-import type FileQueueService from 'ember-file-upload/services/file-queue';
+export default class BrandModel extends Model {
+  @attr('string') declare logoURL: string | File;
 
-export default class UploadComponent extends Component {
-  @service declare fileQueue: FileQueueService;
+  @tracked isUploading = false;
 
-  get queue() {
-    return this.fileQueue.findOrCreate('documents');
+  get isSaving(): boolean {
+    return super.isSaving || this.isUploading;
+  }
+
+  @waitFor
+  override async save() {
+    this.isUploading = true;
+    await uploadFile(this, 'logoURL', 'logo');
+    this.isUploading = false;
+    return super.save();
+  }
+
+  @waitFor
+  override async destroyRecord() {
+    this.isUploading = true;
+    await deleteFile(this, 'logoURL');
+    this.isUploading = false;
+    return super.destroyRecord();
   }
 }
 ```
 
-### UploadFile Object
-
-Each file in the queue is an `UploadFile` instance with these key properties:
-
-```typescript
-interface UploadFile {
-  id: string;
-  name: string;          // Original filename
-  size: number;          // Size in bytes
-  type: string;          // MIME type
-  extension: string;     // File extension
-  loaded: number;        // Bytes uploaded so far
-  progress: number;      // Upload progress 0-100
-  state: 'queued' | 'uploading' | 'uploaded' | 'failed';
-  source: 'browse' | 'drag-and-drop' | 'web' | 'data-url' | 'blob';
-  file: File;            // The native File object
-  queue: Queue;          // Reference to the parent queue
-
-  // Methods
-  upload(url: string, options?: UploadOptions): Promise<Response>;
-  uploadBinary(url: string, options?: UploadOptions): Promise<Response>;
-  readAsDataURL(): Promise<string>;
-  readAsArrayBuffer(): Promise<ArrayBuffer>;
-  readAsText(): Promise<string>;
-}
-```
-## FileUpload Component
-
-The `FileUpload` component renders a file input trigger (button or clickable area):
+The editor (`app/components/editors/brand.gts`):
 
 ```gts
-import { FileUpload } from 'ember-file-upload';
-
-<template>
-  <FileUpload
-    @queue={{this.queue}}
-    @onFileAdded={{this.handleFileAdded}}
-    @accept="application/pdf,.pdf"
-    @multiple={{false}}
-    as |upload|
-  >
-    <button type="button" class="btn btn-outline-primary" {{upload.selectFiles}}>
-      <Icon @icon="upload" @class="me-2" />
-      Choose File
-    </button>
-  </FileUpload>
-</template>
-```
-
-### FileUpload Arguments
-
-| Argument | Type | Description |
-|----------|------|-------------|
-| `@queue` | `Queue` | The file queue to add files to |
-| `@onFileAdded` | `(file: UploadFile) => void` | Called when a file is added to the queue |
-| `@accept` | `string` | Accepted file types (MIME types or extensions) |
-| `@multiple` | `boolean` | Allow multiple file selection (default: `false`) |
-| `@disabled` | `boolean` | Disable the file input |
-| `@capture` | `string` | Camera capture mode on mobile (`'user'`, `'environment'`) |
-
-### Yielded API
-
-The component yields an object with:
-
-```typescript
-{
-  selectFiles: ModifierLike;  // Apply to an element to make it trigger file selection
-}
-```
-## Upload Progress Tracking
-
-Track upload progress for individual files and the entire queue:
-
-```gts
-<template>
-  {{#each this.queue.files as |file|}}
-    <div class="upload-item">
-      <span>{{file.name}}</span>
-      <span>{{file.state}}</span>
-
-      {{#if (eq file.state 'uploading')}}
-        <div class="progress">
-          <div
-            class="progress-bar"
-            role="progressbar"
-            style="width: {{file.progress}}%"
-            aria-valuenow={{file.progress}}
-            aria-valuemin="0"
-            aria-valuemax="100"
-          >
-            {{file.progress}}%
-          </div>
-        </div>
-      {{/if}}
-
-      {{#if (eq file.state 'uploaded')}}
-        <Icon @icon="circle-check" @color="success" />
-      {{/if}}
-
-      {{#if (eq file.state 'failed')}}
-        <Icon @icon="circle-xmark" @color="danger" />
-        <button type="button" {{on "click" (fn this.retryUpload file)}}>Retry</button>
-      {{/if}}
-    </div>
-  {{/each}}
-
-  {{#if this.queue.files.length}}
-    <p>
-      Total progress: {{this.queue.progress}}%
-      ({{this.queue.loaded}} / {{this.queue.size}} bytes)
-    </p>
-  {{/if}}
-</template>
-```
-## Design System Wrappers
-
-### Form::FileInput
-
-A styled file input button with label and error support:
-
-```gts
-<Form::FileInput
-  @label="Upload Document"
-  @queue={{this.queue}}
-  @onFileAdded={{this.handleFileAdded}}
-  @accept=".pdf,.doc,.docx"
-  @multiple={{false}}
-  @helpText="PDF or Word documents, max 10 MB"
-  @errors={{this.uploadErrors}}
+<FormFileInput
+  @label={{t "models.brand.attrs.logoURL"}}
+  @id="logoURL"
+  @isRequired={{true}}
+  @requiredLabel={{t "buttons.required"}}
+  @onChange={{fn (mut @model.logoURL)}}
+  accept="image/*"
+  data-test-logo-url
 />
 ```
 
-### Form::FileDropzone
+The same shape appears in `carrier.ts`, `marketing-event.ts`, `quote.ts`, `producer.ts`, `medicare-kit-order.ts`, and others. Grep `uploadFile(this` in `app/models/`.
 
-A styled drag-and-drop zone with label and error support:
+### Many files as child records
 
-```gts
-<Form::FileDropzone
-  @label="Upload Documents"
-  @queue={{this.queue}}
-  @onFileAdded={{this.handleFileAdded}}
-  @accept=".pdf,image/*"
-  @multiple={{true}}
-  @helpText="Drag files here or click to browse. Max 10 MB per file."
-  @errors={{this.uploadErrors}}
-/>
-```
-## Reading File Contents for Preview
+`app/components/multi-editors/file.gts` (`MultiEditorsFile`) renders `FormFileDropzone` plus the list of existing files. Its `@onCreate` creates a child `FileModel` record with the `File` as `url`. From `app/components/editors/enrollment.gts`:
 
-Preview images or read file contents before uploading:
-
-### Image Preview
-
-```typescript
-@tracked previewUrl: string | null = null;
-
-handleFileAdded = async (file: UploadFile) => {
-  if (file.type.startsWith('image/')) {
-    this.previewUrl = await file.readAsDataURL();
-  }
-  this.uploadTask.perform(file);
+```ts
+createFile = async (file: File) => {
+  (await this.args.model.files).createRecord({ url: file, name: file.name, isOriginal: !this.args.isAdmin });
 };
 ```
 
-```gts
-<template>
-  {{#if this.previewUrl}}
-    <img src={{this.previewUrl}} alt="Preview" class="img-thumbnail" style="max-width: 200px" />
-  {{/if}}
-</template>
+The controller saves the parent first, then each file. Each `FileModel.save()` uploads itself. From `app/controllers/admin/enrollments/new.ts`:
+
+```ts
+await enrollment.save();
+await Promise.all((await enrollment.files).map((file) => file.save()));
 ```
 
-### CSV Preview
+## `uploadFile` / `deleteFile` (`app/models/file.ts`)
 
-```typescript
-handleCsvAdded = async (file: UploadFile) => {
-  const text = await file.readAsText();
-  const lines = text.split('\n');
-  this.csvHeaders = lines[0].split(',');
-  this.csvPreviewRows = lines.slice(1, 6).map((line) => line.split(','));
-};
+```ts
+uploadFile<T extends Model>(record: T, attr: keyof T & string, path: string, options?: { storePath?: boolean }): Promise<UploadResult | null>
+deleteFile<T extends Model>(record: T, attr: keyof T, removePreviousValue?: boolean): Promise<void>
 ```
 
-### PDF Preview (Binary)
+- If the attr isn't a `File` (null, or already a string from an earlier upload), `uploadFile` does nothing and returns `null`. Calling it on every save is therefore safe. A zero-byte or non-`File` object throws `'File is invalid'`.
+- The object path is `<collection>/<record.id>/<path>`, built with the adapter's `buildCollectionName(record._modelName)`. The record needs an id before upload, and Firestore-adapter records get one at `createRecord`.
+- The attr is overwritten with **either** a `getDownloadURL()` URL (default) **or**, with `{ storePath: true }`, the object's storage path.
+- `deleteFile(record, attr, true)` deletes the *previous* value from `changedAttributes()`. Use it when a file is being replaced.
 
-```typescript
-handlePdfAdded = async (file: UploadFile) => {
-  const buffer = await file.readAsArrayBuffer();
-  const blob = new Blob([buffer], { type: 'application/pdf' });
-  this.pdfPreviewUrl = URL.createObjectURL(blob);
-};
+### `storePath` / `storesPath`: prefer it for new code
+
+A download URL is a non-expiring bearer token that bypasses `storage.rules`. A stored path is read through the rules (see the header comment in `app/utils/storage-file.ts` and `docs/storage-token-migration.md`). `app/models/file.ts` says **"Prefer `storePath` for new callers."**
+
+- `FileModel` (base class in `app/models/file.ts`, attrs `url`, `name`, `size`) has `protected storesPath = false` and passes it to `uploadFile`. Subclasses that carry PHI opt in with `protected override storesPath = true;`: `enrollment-file.ts`, `enrollment-log-row-file.ts`, `enrollment-log.ts`.
+- New `FileModel` subclasses holding member or client data should set `storesPath = true`. New direct `uploadFile` callers should pass `{ storePath: true }`.
+- Path-backed values must **not** be put in an `href`. Read them with `app/utils/storage-file.ts` (`isStoragePath`, `storageHref`, `storageBlob`, `storageBytes`, `downloadStorageFile`) or the `DownloadButton`/`DownloadLink` components (`app/components/download-*.gts`, built on `download-action.ts`). Legacy URL values pass through unchanged.
+- Changing `storesPath` does not migrate existing documents.
+
+## Folder drops
+
+`FormFileDropzone` can't receive folders, because ember-file-upload reads `dataTransfer.files`. `app/components/enrollment-log-folder-dropzone.gts` does its own `webkitGetAsEntry()` walk and reuses the `form-file-dropzone` markup and class. Copy it if you need a folder upload.
+
+## Testing
+
+```ts
+import { selectFiles } from 'ember-file-upload/test-support';
+
+// FormFileDropzone (tests/acceptance/authenticated/enrollments/new-test.ts)
+await selectFiles('input[type=file]', new File(['Ember Rules!'], 'file1.pdf'), new File(['Ember Rules!'], 'file2.txt'));
 ```
-## Queue Management
 
-### Clearing the Queue
+```ts
+import { triggerEvent } from '@ember/test-helpers';
 
-```typescript
-clearQueue = () => {
-  this.queue.flush(); // Remove all files from the queue
-};
+// FormFileInput (tests/acceptance/admin/marketing/resources-test.ts)
+await triggerEvent('[data-test-preview-url]', 'change', { files: [new File(['Ember Rules!'], 'photo.png')] });
 ```
 
-### Removing a Specific File
-
-```typescript
-removeFile = (file: UploadFile) => {
-  file.queue.remove(file);
-};
-```
-
-### Queue Properties
-
-```typescript
-this.queue.files;       // All files in the queue
-this.queue.size;        // Total size of all files in bytes
-this.queue.loaded;      // Total bytes uploaded across all files
-this.queue.progress;    // Overall progress 0-100
-```
-## Further Investigation
-
-- **ember-file-upload Docs**: https://ember-file-upload.pages.dev/
-- **GitHub**: https://github.com/adopted-ember-addons/ember-file-upload
-- **Firebase Cloud Storage**: https://firebase.google.com/docs/storage/web/upload-files
+`ember-file-upload/test-support` also exports `dragAndDrop`, `dragEnter`, and `dragLeave`. Uploads go to the Storage emulator in tests, so don't stub `uploadFile`.

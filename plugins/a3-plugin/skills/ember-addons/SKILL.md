@@ -1,272 +1,156 @@
 ---
 name: ember-addons
-description: Reference for all Ember addons used in A3 — ember-simple-auth, ember-can, ember-power-select, ember-basic-dropdown, ember-file-upload, ember-keyboard, ember-sortable, ember-shepherd, ember-shiki, and more
-version: 0.1.0
+description: Index of the Ember addons installed in A3 and how A3 imports each one in strict-mode GTS — ember-can, ember-simple-auth, ember-basic-dropdown (BasicDropdownWormhole + setConfig), ember-shiki CodeBlock, ember-autoresize-modifier, ember-modifier, plus pointers to the dedicated skills for power-select, file-upload, keyboard/sortable, local-storage, page-title/breadcrumbs, flash, intl, concurrency
+version: 0.2.0
 ---
 
-# Ember Addons Reference
+# Ember Addons in A3
 
-## ember-simple-auth (v8)
-Authentication/session management. See auth-permissions skill for details.
+A3 runs in strict mode (`.gts`), so every component, helper, and modifier is imported. Dashed
+template forms such as `{{page-title}}` or `{{on-key}}` do not resolve. Most UI goes through the
+`@trusted-american/ember` barrel, which wraps several of these addons (power-select, file
+dropzone, Font Awesome). Check the `taia-design-system` skill before reaching for an addon
+directly.
 
-## ember-can (v8)
-Authorization/abilities. See auth-permissions skill for details.
+## Index
 
-## ember-concurrency (v5)
-Async task management. See ember-concurrency skill for details.
+| Addon (installed) | How A3 uses it | Skill |
+|---|---|---|
+| `ember-intl` 8 | `import { t, tKey } from 'ember-intl'`; `IntlService` type | `ember-intl` |
+| `ember-page-title` 9 / `ember-breadcrumb-trail` 2 | `{{pageTitle (t "routes.x.title")}}` + `{{breadcrumb (t "routes.x.title") route="x"}}` in route templates | `ember-page-title-breadcrumbs` |
+| `ember-truth-helpers` 5 | `import { and, eq, not, or } from 'ember-truth-helpers'` | `ember-truth-helpers` |
+| `ember-can` 8 | `import can from 'ember-can/helpers/can'`, `import cannot from 'ember-can/helpers/cannot'`; `import type Abilities from 'ember-can/services/abilities'` | `auth-permissions` |
+| `ember-simple-auth` 8 | `app/services/session.ts` extends `ember-simple-auth/services/session`; `app/session-stores/application.ts` extends the cookie store | `auth-permissions` |
+| `ember-concurrency` 5 | `dropTask`/`restartableTask`, `timeout`; form saves mostly use the `a3/utils/form-decorators` decorators instead | `ember-concurrency` |
+| `ember-cli-flash` 6 | `@notify`/`@loading` decorators; `flashMessages` service; rendered by `app/components/toasts.gts` | `ember-cli-flash` |
+| `ember-local-storage-decorator` 0.3 | `import localStorage from 'ember-local-storage-decorator'` (default import) | `ember-local-storage` |
+| `ember-power-select` 8 | Through DS `FormPowerSelect`/`FormPowerSelectMultiple`; app code never imports it directly, tests use `selectChoose`/`selectSearch` from `ember-power-select/test-support` | `ember-power-select` |
+| `ember-file-upload` 9 | Through DS `FormFileDropzone` (DS `FormFileInput` is a plain file input); app code never imports it directly | `ember-file-upload` |
+| `ember-keyboard` 9 / `ember-sortable` 5 | Keyboard shortcuts, drag-to-reorder modifiers | `ember-keyboard-sortable` |
+| `ember-model-validator` 4 | Model validations | `ember-model-validator` |
+| `ember-cloud-firestore-adapter` 4 | Firestore adapter/serializer | `ember-cloud-firestore` |
+| `ember-statechart-component` 7 | XState machines rendered as components; registered by `import 'ember-statechart-component'` in `app/app.ts` | `xstate-statecharts` |
+| `ember-test-selectors` 7 | `data-test-*` attributes, stripped from production builds | `qunit-testing` |
+| `ember-basic-dropdown` 8, `ember-shiki` 0.3, `ember-autoresize-modifier` 0.8, `ember-modifier` 4 | See below | — |
 
-## ember-intl (v8)
-Internationalization. See ember-intl skill for details.
+Charts use plain `echarts` (see the `echarts-charts` skill). `ember-highcharts`/`highcharts`
+were removed in #2424, and `ember-shepherd`/`shepherd.js` (product tours) were removed in #2423
+with no replacement. `ember-power-select-with-create` comes in only as a DS dependency (behind the
+DS power-select `@onCreate` arg). A3 does not depend on it directly.
 
-## ember-power-select (v8)
+## ember-basic-dropdown
 
-Advanced select/dropdown component:
+Power-select and the DS dropdowns render their content into a wormhole. A3 mounts it once, at
+the end of `app/templates/application.gts`:
+
 ```gts
-import PowerSelect from 'ember-power-select/components/power-select';
+// app/templates/application.gts (trimmed to the relevant lines)
+import Component from '@glimmer/component';
+import Toasts from 'a3/components/toasts';
+import BasicDropdownWormhole from 'ember-basic-dropdown/components/basic-dropdown-wormhole';
 
-<template>
-  <PowerSelect
-    @options={{this.carrierOptions}}
-    @selected={{@model.carrier}}
-    @onChange={{fn (mut @model.carrier)}}
-    @searchEnabled={{true}}
-    @searchField="name"
-    @placeholder={{t "fields.selectCarrier"}}
-    as |carrier|
-  >
-    {{carrier.name}}
-  </PowerSelect>
-</template>
-```
+export default class Application extends Component {
+  <template>
+    {{outlet}}
 
-### Multiple Select
-```gts
-import PowerSelectMultiple from 'ember-power-select/components/power-select-multiple';
+    <Toasts />
 
-<template>
-  <PowerSelectMultiple
-    @options={{this.tagOptions}}
-    @selected={{@model.tags}}
-    @onChange={{fn (mut @model.tags)}}
-    as |tag|
-  >
-    {{tag.name}}
-  </PowerSelectMultiple>
-</template>
-```
-
-**Docs**: https://ember-power-select.com/
-
-## ember-basic-dropdown (v8)
-
-Low-level dropdown primitive (used by ember-power-select internally):
-```gts
-import BasicDropdown from 'ember-basic-dropdown/components/basic-dropdown';
-
-<template>
-  <BasicDropdown as |dd|>
-    <dd.Trigger>
-      <button>Open Menu</button>
-    </dd.Trigger>
-    <dd.Content>
-      <ul class="dropdown-menu show">
-        <li><button {{on "click" (fn this.select "option1")}}>Option 1</button></li>
-        <li><button {{on "click" (fn this.select "option2")}}>Option 2</button></li>
-      </ul>
-    </dd.Content>
-  </BasicDropdown>
-</template>
-```
-
-**Docs**: https://ember-basic-dropdown.com/
-
-## ember-file-upload (v9)
-
-File upload with drag-and-drop:
-```gts
-import FileUpload from 'ember-file-upload/components/file-upload';
-import FileDropzone from 'ember-file-upload/components/file-dropzone';
-
-<template>
-  <FileDropzone @name="documents" as |dropzone|>
-    {{#if dropzone.active}}
-      <div class="dropzone-active">Drop files here</div>
-    {{/if}}
-
-    <FileUpload
-      @name="documents"
-      @accept="application/pdf,image/*"
-      @onFileAdded={{this.handleFileAdded}}
-    >
-      <button class="btn btn-outline-primary">Upload File</button>
-    </FileUpload>
-  </FileDropzone>
-</template>
-```
-
-**Docs**: https://ember-file-upload.pages.dev/
-
-## ember-keyboard (v9)
-
-Keyboard shortcut handling:
-```typescript
-import { onKey } from 'ember-keyboard';
-
-export default class MyComponent extends Component {
-  @onKey('ctrl+s')
-  save() {
-    this.saveTask.perform();
-  }
-
-  @onKey('Escape')
-  close() {
-    this.args.onClose?.();
-  }
+    <BasicDropdownWormhole />
+  </template>
 }
 ```
 
-**Docs**: https://adopted-ember-addons.github.io/ember-keyboard/
+It is configured in `app/app.ts` so the wormhole resolves the right root element, including
+`#ember-testing` in tests:
 
-## ember-sortable (v5)
+```ts
+import { setConfig } from 'ember-basic-dropdown/config';
+import config from 'a3/config/environment';
 
-Drag-and-drop reordering:
-```gts
-import SortableGroup from 'ember-sortable/components/sortable-group';
-import SortableItem from 'ember-sortable/components/sortable-item';
-
-<template>
-  <SortableGroup @onChange={{this.reorder}} as |group|>
-    {{#each @items as |item|}}
-      <SortableItem @model={{item}} @group={{group}}>
-        <div class="sortable-item">{{item.name}}</div>
-      </SortableItem>
-    {{/each}}
-  </SortableGroup>
-</template>
+setConfig({
+  rootElement: config.APP['rootElement'] as string,
+});
 ```
 
-**Docs**: https://github.com/adopted-ember-addons/ember-sortable
+Do not add a second wormhole.
 
-## ember-shepherd (v17)
+## ember-shiki
 
-User onboarding tours:
-```typescript
-import { service } from '@ember/service';
-import type TourService from 'a3/services/tour';
+Syntax-highlighted code. `app/templates/admin/events/event.gts` uses it with
+`@code={{@model.eventContent}}` to show raw event JSON:
 
-export default class MyComponent extends Component {
-  @service declare tour: TourService;
+```gts
+import type { TOC } from '@ember/component/template-only';
+import { CodeBlock } from 'ember-shiki';
 
-  @action
-  startTour() {
-    this.tour.addSteps([
-      {
-        id: 'step-1',
-        text: 'Welcome! This is the enrollment list.',
-        attachTo: { element: '[data-test-enrollment-list]', on: 'bottom' },
-      },
-      {
-        id: 'step-2',
-        text: 'Click here to create a new enrollment.',
-        attachTo: { element: '[data-test-new-button]', on: 'bottom' },
-      },
-    ]);
-    this.tour.start();
-  }
+const RawJson = <template>
+  <CodeBlock
+    @code={{@json}}
+    @language="json"
+    @theme="github-light"
+    @showCopyButton={{false}}
+  />
+</template> satisfies TOC<{ Args: { json: string } }>;
+
+export default RawJson;
+```
+
+Other args from the 0.3 signature: `@showLineNumbers`, `@lineNumberStart`, `@lineHighlights`,
+`@name`, `@isUriEncoded`, and `@onCodeHighlighted`. `app/styles/app.css` resets padding on
+`.shiki code`.
+
+## ember-autoresize-modifier
+
+Grows a textarea to fit its content. It is used in `app/components/editors/note.gts`,
+`enrollment-issue.gts`, and `notification.gts`:
+
+```gts
+// app/components/editors/note.gts (trimmed)
+import { fn } from '@ember/helper';
+import { FormTextarea } from '@trusted-american/ember';
+import type NoteModel from 'a3/models/note';
+import autoresize from 'ember-autoresize-modifier/modifiers/autoresize';
+import { t } from 'ember-intl';
+import Editor from './-editor';
+
+export default class EditorsNote<T extends NoteModel> extends Editor<T> {
+  <template>
+    <FormTextarea
+      @value={{@model.content}}
+      @label={{t "models.note.attrs.content"}}
+      @id="content"
+      @isInputOnly={{true}}
+      @onChange={{fn (mut @model.content)}}
+      rows="1"
+      {{autoresize}}
+    />
+  </template>
 }
 ```
 
-**Docs**: https://github.com/rwwagner90/ember-shepherd
+## ember-modifier
 
-## ember-page-title (v9)
+Custom modifiers are function-based, defined with `modifier()` (often as a class field) and
+returning a teardown function:
 
-Page title management:
 ```gts
-import { pageTitle } from 'ember-page-title';
+import Component from '@glimmer/component';
+import { modifier } from 'ember-modifier';
 
-<template>
-  {{pageTitle "Enrollments"}}
-  {{! Sets document.title to "Enrollments | A3" }}
-</template>
-```
+export default class Resizable extends Component<{ Element: HTMLDivElement }> {
+  observe = modifier((element: HTMLDivElement) => {
+    const observer = new ResizeObserver(() => {
+      // react to the new size
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
 
-## ember-breadcrumb-trail (v2)
-
-Breadcrumb navigation:
-```typescript
-// In route
-export default class MyRoute extends Route {
-  breadcrumb = { title: 'Enrollments' };
+  <template>
+    <div {{this.observe}} ...attributes></div>
+  </template>
 }
 ```
 
-## ember-cli-flash (v6)
-
-Toast notification messages:
-```typescript
-this.flashMessages.success('Record saved!');
-this.flashMessages.danger('Something went wrong.');
-this.flashMessages.warning('Please review your input.');
-this.flashMessages.info('New updates available.');
-```
-
-## ember-model-validator (v4)
-
-Model-level validation:
-```typescript
-import { validatePresence, validateFormat } from 'ember-model-validator';
-
-export default class Client extends BaseModel {
-  validations = {
-    firstName: { presence: true },
-    email: { presence: true, format: { with: /^[^@]+@[^@]+$/ } },
-    phone: { format: { with: /^\d{10}$/, allowBlank: true } },
-  };
-}
-```
-
-## ember-local-storage-decorator (v0.3)
-
-Local storage backed properties:
-```typescript
-import { localStorage } from 'ember-local-storage-decorator';
-
-export default class MyComponent extends Component {
-  @localStorage('sidebar-collapsed') declare isCollapsed: boolean;
-}
-```
-
-## ember-highcharts (v7)
-
-Highcharts integration:
-```gts
-import HighCharts from 'ember-highcharts/components/high-charts';
-
-<template>
-  <HighCharts @content={{this.chartOptions}} @chartOptions={{this.highchartsConfig}} />
-</template>
-```
-
-## ember-shiki (v0.3)
-
-Code syntax highlighting:
-```gts
-import Shiki from 'ember-shiki/components/shiki';
-
-<template>
-  <Shiki @code={{this.codeSnippet}} @language="typescript" />
-</template>
-```
-
-## @fortawesome/ember-fontawesome
-
-FontAwesome icons:
-```gts
-import FaIcon from '@fortawesome/ember-fontawesome';
-
-<template>
-  <FaIcon @icon="check" @prefix="fas" />
-  <FaIcon @icon="github" @prefix="fab" />
-  <FaIcon @icon="spinner" @prefix="fas" @spin={{true}} />
-</template>
-```
+`app/components/charts/echart.gts` is a complete example of an insert-once `setup` modifier
+paired with an `update` modifier that takes positional args.

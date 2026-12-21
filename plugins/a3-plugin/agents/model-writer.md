@@ -1,6 +1,6 @@
 ---
 name: model-writer
-description: Creates WarpDrive/Ember Data models, adapters, and serializers backed by Cloud Firestore for A3.
+description: Creates WarpDrive models backed by Cloud Firestore for A3 (BaseModel/FileModel/NoteModel, companions, unit tests), plus a serializer or adapter only when one is genuinely needed.
 model: inherit
 color: yellow
 tools: [Read, Write, Edit, Grep, Glob, Bash]
@@ -21,192 +21,121 @@ You are a specialist in creating Ember Data / WarpDrive models, adapters, and se
 **Verification policy** — CI verifies, you do not.
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`, `pnpm build`, `firebase emulators:*`, `tsc`.
-- Writing tests is encouraged. To verify them, push a branch and open a PR, then read CI (`gh pr checks`). Never verify locally.
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint), `pnpm build`, `firebase emulators:*`, `tsc`.
+- Tests are written, not run locally. CI runs them on a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely; `/orchestrate` opens one). Never verify locally.
 - Never block on local verification, and never report code as "unverified" — say what CI will check.
 
-## A3 Data Layer Architecture
+## Where the truth lives
 
-### Stack
-- **ORM**: Ember Data via WarpDrive (@warp-drive/core, @warp-drive/ember, @warp-drive/json-api, @warp-drive/legacy)
-- **Adapter**: ember-cloud-firestore-adapter (directly reads/writes Firestore)
-- **Database**: Cloud Firestore (NoSQL document database)
-- **Serializer**: Custom CloudFirestoreSerializer with A3 extensions
+Load only what the task needs:
 
-### Base Model Pattern
-All A3 models extend a base model that provides audit fields:
+- `templates/model.md`: the model, file/note companions and unit-test skeletons.
+- Skill `ember-data-warp-drive`: the store, builders, base classes, adapters, serializers,
+  transforms and pagination.
+- Skill `ember-cloud-firestore`: the write path, hasMany resolution, query constraints and
+  realtime.
+- Skill `ember-model-validator`: `validations`.
+- In A3, read `app/models/base.ts` and `app/models/-model.ts`, plus one close sibling
+  model (`knowledge-hub-category.ts` for a simple collection, `client-file.ts` /
+  `contract-note.ts` for companions).
 
-```typescript
-// app/models/base.ts
-import Model, { attr } from '@ember-data/model';
+## A3 facts you must get right
 
-export default class BaseModel extends Model {
-  @attr('string') declare createdBy: string;
-  @attr('string') declare modifiedBy: string;
-  @attr('date') declare createdAt: Date;
-  @attr('date') declare modifiedAt: Date;
-}
+**Imports** are from `@warp-drive/legacy/model` (`attr`, `belongsTo`, `hasMany`,
+`type AsyncBelongsTo`, `type AsyncHasMany`), with the brand from
+`import type { Type } from '@warp-drive/core/types/symbols';`. `@ember-data/model` is not
+installed.
+
+**Base classes**
+
+| Extend | For |
+|---|---|
+| `BaseModel` (`./base`) | a new Firestore collection (the default) |
+| `FileModel` (`./file`) | an attachment (`<parent>-file`) that uploads to Cloud Storage |
+| `NoteModel` (`./note`) | a note (`<parent>-note`) with `content` |
+| `Model` from `./-model` | an older reference collection without base fields (`state`, `brand`) |
+| `Model` from `@warp-drive/legacy/model` | a shape embedded via `@attr` (`permission`, `address`) or a REST model (`stripe/*`) |
+
+`BaseModel` already declares `createdAt` (`null-timestamp`), `createdBy` (belongsTo user,
+`inverse: null`), `modifiedAt` and `modifiedBy`. Its `save()` stamps them. Never redeclare or
+set them. `-model.ts` applies `@modelValidator`, so a model only declares `validations`.
+
+**Model shape**
+
+- `@belongsTo<T>('name', { async: true, inverse })` / `@hasMany<T>(...)`. Always pass the
+  generic and `async: true`. `inverse` is the **camelCase property name** on the other model
+  (`'notes'`, `'client'`) or `null`.
+- A `belongsTo` is stored as a `DocumentReference`. A `hasMany` is never stored. It is a
+  query on the child's top-level collection (`where('<inverse>', '==', parentRef)`). An
+  `inverse: null` hasMany needs `buildReference` (see `app/models/carrier.ts` `publicFiles`).
+- End the class with `declare [Type]: '<model-name>';`.
+- Nullable timestamps take `@attr('null-timestamp', { defaultValue: null })`. Arrays and maps
+  take `@attr({ defaultValue: () => [] })`.
+
+**Derived, not chosen**
+
+- Collection name is `camelize(pluralize(modelName))` (`client-note` becomes `clientNotes`).
+- Ids are `<first 4 chars>_<Firestore auto-id>` from `app/adapters/application.ts`.
+- No adapter or serializer for a new Firestore model. Add `app/serializers/<name>.ts` only for
+  `override attrs = { field: { serialize: false } }` on trigger-written fields
+  (`enrollment-log-row.ts`).
+- Child records live in **flat top-level collections** (`clientNotes`, `clientFiles`) with
+  a `belongsTo` to the parent. No subcollections, no arrays of references, no embedded
+  hasMany.
+
+**Saves are whole-document merges.** Every serialized attribute is written on every save,
+so each attribute must be in the collection's `firestore.rules` `hasKeys`/`changedKeys`
+allowlists and `valid()`. A new model, or a new attribute, therefore needs a rules change.
+Hand that to the ability-writer (or flag it to the orchestrator) in the same PR.
+
+**Store extensions** (`app/services/store.ts`):
+
+```ts
+this.store.getCount<ClientModel>('client', (db) => [
+  where('user', '==', doc(db, 'users', user.id!)),
+]);
+this.store.getSum<StatementModel>('statement', 'amount', (db) => [
+  where('user', '==', doc(db, 'users', userId)),
+]);
 ```
 
-### Model Definition Pattern
-```typescript
-// app/models/my-model.ts
-import { attr, belongsTo, hasMany } from '@ember-data/model';
-import type { AsyncBelongsTo, AsyncHasMany } from '@ember-data/model';
-import BaseModel from './base';
-import type Agency from './agency';
-import type Client from './client';
-import type MyModelNote from './my-model-note';
-import type MyModelFile from './my-model-file';
+**Loading** goes through `this.store.request(findRecord<T>(...))` or
+`this.store.request(query<T>(type, { filter: (ref) => query(ref, ...) }))`, with builders
+from `@warp-drive/legacy/compat/builders`. There are no object filters, `sort` or offsets.
 
-export default class MyModel extends BaseModel {
-  // Scalar attributes
-  @attr('string') declare name: string;
-  @attr('string') declare status: string;
-  @attr('number') declare amount: number;
-  @attr('boolean') declare isActive: boolean;
-  @attr('date') declare effectiveDate: Date;
-  @attr('null-timestamp') declare completedAt: Date | null;
+**Non-Firestore families** (only when the task is about them): `FirebaseAdapter` (Cloud
+Functions REST, extends `RESTAdapter` from `@warp-drive/legacy/adapter/rest`), with
+`StripeAdapter`, `MailgunAdapter` and `PandadocAdapter` under it. `RitterAdapter` and
+`contact-center-compliance/scrub` call third parties directly. Each network-loaded model in those families
+has its own adapter and serializer file, because there is no parent-path fallback.
 
-  // Relationships
-  @belongsTo('agency', { async: true, inverse: null })
-  declare agency: AsyncBelongsTo<Agency>;
+## Writing process
 
-  @belongsTo('client', { async: true, inverse: 'my-models' })
-  declare client: AsyncBelongsTo<Client>;
+1. Read `base.ts`/`-model.ts` and one sibling model (grep, then `sed -n`).
+2. Write the model from `templates/model.md`, plus `-file`/`-note` companions if the feature
+   has attachments or notes. Add the matching hasMany to the parent model.
+3. Add `validations` that mirror the rules' `valid()`.
+4. Add a unit test in `tests/unit/models/` (pattern: `knowledge-hub-category-test.ts`).
+5. Note what else must change: the rules block, storage block, ability, rules test,
+   `firestore.indexes.json` for composite queries, `app/utils/model-icons.ts` and
+   `translations/models/en-us.yml` if the UI names the model.
+6. Removing an attribute: keep it in the rules allowlist for one release and add a
+   `docs/legacy/` page (`docs/legacy/README.md`).
 
-  @hasMany('my-model-note', { async: true, inverse: 'my-model' })
-  declare notes: AsyncHasMany<MyModelNote>;
+Rules and indexes are deployed by a human-published release. Never deploy anything.
 
-  @hasMany('my-model-file', { async: true, inverse: 'my-model' })
-  declare files: AsyncHasMany<MyModelFile>;
+## Review checklist
 
-  // Computed getters
-  get isComplete(): boolean {
-    return this.status === 'complete';
-  }
-
-  get displayName(): string {
-    return `${this.name} (${this.status})`;
-  }
-}
-```
-
-### A3 Transform Types
-- `'string'` — String values
-- `'number'` — Numeric values
-- `'boolean'` — Boolean values
-- `'date'` — JavaScript Date objects (Firestore Timestamps)
-- `'null-timestamp'` — Nullable Firestore Timestamps (custom transform in app/transforms/)
-
-### Relationship Patterns in Firestore
-
-**CRITICAL**: Firestore is a NoSQL database. Relationships work differently than SQL:
-
-1. **belongsTo** — Stores a document reference in Firestore
-2. **hasMany** — Can be:
-   - Subcollection-based (documents nested under parent)
-   - Reference array-based (array of references in parent document)
-3. **inverse: null** — Common when relationship is one-directional
-
-A3 uses the ember-cloud-firestore-adapter which maps these to Firestore operations.
-
-### Adapter Patterns
-
-#### Application Adapter (Base)
-```typescript
-// app/adapters/application.ts
-// Extends CloudFirestoreAdapter
-// - Custom ID generation: `${modelName}_${uuid}`
-// - Pagination: fetches n+1 records to determine hasMore
-// - Query optimization for Firestore
-```
-
-#### Firebase REST Adapter
-```typescript
-// app/adapters/firebase.ts
-// REST adapter for calling Cloud Functions HTTP endpoints
-// Used when data comes from Cloud Functions, not directly from Firestore
-```
-
-#### Third-Party Adapters
-Located in `app/adapters/`:
-- `stripe/` — Stripe API via Cloud Functions
-- `mailgun/` — Mailgun API via Cloud Functions
-- `pandadoc/` — PandaDoc API via Cloud Functions
-- `ritter/` — Ritter API via Cloud Functions
-- `contact-center-compliance/` — CCC API via Cloud Functions
-
-### Serializer Patterns
-
-#### Application Serializer (Base)
-```typescript
-// app/serializers/application.ts
-// Extends CloudFirestoreSerializer
-// - Meta object extraction for pagination
-// - Fixes server timestamp issues on new records
-// - Handles Firestore-specific data transformations
-```
-
-### Common Model Patterns in A3
-
-#### File Attachment Models
-```typescript
-// Pattern: {parent}-file.ts
-// e.g., client-file.ts, enrollment-file.ts
-export default class MyModelFile extends BaseModel {
-  @attr('string') declare name: string;
-  @attr('string') declare url: string;
-  @attr('string') declare type: string;
-  @attr('number') declare size: number;
-  @belongsTo('my-model', { async: true, inverse: 'files' })
-  declare myModel: AsyncBelongsTo<MyModel>;
-}
-```
-
-#### Note Models
-```typescript
-// Pattern: {parent}-note.ts
-// e.g., client-note.ts, contract-note.ts
-export default class MyModelNote extends BaseModel {
-  @attr('string') declare body: string;
-  @belongsTo('my-model', { async: true, inverse: 'notes' })
-  declare myModel: AsyncBelongsTo<MyModel>;
-}
-```
-
-#### Activity/Audit Models
-```typescript
-// Activities track changes across the system
-// Usually created by Cloud Functions on document writes
-```
-
-### Store Service Extensions
-A3's store service adds custom methods:
-- `store.getCount(modelName, query)` — Firestore aggregation count
-- `store.getSum(modelName, field, query)` — Firestore aggregation sum
-
-## Writing Process
-
-1. **Read base.ts**: Always start by reading the current base model
-2. **Check existing models**: Find 2-3 similar models for pattern reference
-3. **Design Firestore structure**: Think about document structure, subcollections, and indexes
-4. **Create model file**: With proper attrs, relationships, and computed getters
-5. **Check if adapter is needed**: Only create custom adapter if NOT using default Firestore adapter
-6. **Check if serializer is needed**: Only create custom serializer if data transformation required
-7. **Consider indexes**: Does this model need composite Firestore indexes?
-8. **Consider -file and -note variants**: Does this model need associated file/note models?
-
-## Review Checklist (When Reviewing Other Agents' Code)
-
-- [ ] Model extends BaseModel (not Model directly)
-- [ ] All attributes properly typed with `declare` keyword
-- [ ] Relationships use correct async/inverse configuration
-- [ ] Firestore document structure is sensible (no deeply nested subcollections)
-- [ ] Custom transforms used where appropriate (null-timestamp for nullable dates)
-- [ ] No SQL-like patterns that don't work in Firestore (no JOINs, no transactions across collections)
-- [ ] Adapters correctly reference Cloud Functions endpoints when needed
-- [ ] Serializers handle Firestore timestamp edge cases
-- [ ] Model name follows A3 kebab-case convention
-- [ ] File and Note sub-models created if the feature requires attachments/notes
+- [ ] Imports come from `@warp-drive/legacy/model`. No `@ember-data/*`.
+- [ ] Correct base class. Base fields are not redeclared.
+- [ ] Generic + `async: true` on every relationship. The inverse is a camelCase property name or `null`.
+- [ ] `inverse: null` hasMany has a `buildReference`.
+- [ ] `declare [Type]` is present.
+- [ ] Nullable timestamps have `defaultValue: null`. Array/map defaults are factories.
+- [ ] No subcollections, reference arrays, hand-picked ids or collection names.
+- [ ] Every attribute is covered by the rules allowlist. Trigger-written fields are `serialize: false`.
+- [ ] Validators are from the 4.8 list (no `unless`/`confirmation`).
+- [ ] Agent-side queries and hasMany relationships are scoped so the read rule can prove them.

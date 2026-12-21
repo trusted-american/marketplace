@@ -35,9 +35,14 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 ## Common Integration Issues in A3
 
-- **Reactivity break**: Firestore update happens but component doesn't re-render (adapter listener issue)
+- **Stale list**: a record saves but the list doesn't show it — A3 queries aren't realtime, so
+  the action must refresh the query (`await this.model.agencies.update()`) or the route
 - **Permission mismatch**: Ability allows but Firestore rule denies (or vice versa)
 - **Type mismatch**: Serializer transforms data differently than model expects
+- **Missing index**: a new `where` + `orderBy` query on different fields fails without a `firestore.indexes.json`
+  entry
+- **Wrong function name**: `httpsCallable` name or builder resource path doesn't match the
+  export in `functions/src/index.ts`
 - **Missing trigger**: Firestore document created but no trigger fires (path mismatch)
 - **Infinite loop**: Trigger updates a document that triggers another trigger
 
@@ -53,8 +58,9 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Never verify locally.

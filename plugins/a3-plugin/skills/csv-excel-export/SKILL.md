@@ -1,521 +1,150 @@
 ---
 name: csv-excel-export
-description: CSV and Excel export reference — papaparse, excellentexport, exceljs, export-to-csv, node-xlsx, xlsx used across A3 for data import/export
-version: 0.1.0
+description: CSV/Excel import and export in A3 — the frontend csv service (papaparse + SheetJS xlsx parsing), xlsx service (ExcellentExport + SheetJS workbooks), download/zip utils (fflate), and the backend export pipeline in functions/src/utils/export.ts (export-to-csv, node-xlsx) behind the exports collection trigger
+version: 0.2.0
 ---
 
-# CSV and Excel Export Reference
-
-A3 uses six different libraries for CSV/Excel operations across frontend and backend. This reference covers all six, when to use each, and the A3 service patterns.
-
-## Decision Matrix: Which Library to Use
-
-| Library          | Side     | Format   | Best For                                    |
-|------------------|----------|----------|---------------------------------------------|
-| papaparse        | Both     | CSV      | Parsing CSV (import), robust CSV generation  |
-| excellentexport  | Frontend | XLSX/CSV | Quick export from HTML tables                |
-| exceljs          | Backend  | XLSX     | Rich Excel generation (styling, formulas)    |
-| export-to-csv    | Frontend | CSV      | Simple CSV download from JS objects          |
-| node-xlsx        | Backend  | XLSX     | Simple read/write XLSX on Node               |
-| xlsx (SheetJS)   | Both     | XLSX/CSV | Full-featured spreadsheet manipulation       |
-
----
-
-## 1. papaparse
-
-The go-to library for CSV parsing and generation. Works in browser and Node.
-
-### Installation
-
-```bash
-pnpm add papaparse
-pnpm add -D @types/papaparse
-```
-
-### Parsing CSV (Import)
-
-```typescript
-import Papa from 'papaparse';
-
-// Parse a CSV string
-const result = Papa.parse(csvString, {
-  header: true,           // First row as keys
-  dynamicTyping: true,    // Auto-convert numbers/booleans
-  skipEmptyLines: true,
-  trimHeaders: true,
-  transformHeader: (h: string) => h.trim().toLowerCase().replace(/\s+/g, '_'),
-  complete: (results) => {
-    console.log(results.data);   // Array of objects
-    console.log(results.errors); // Parse errors
-    console.log(results.meta);   // Column info
-  },
-});
-```
-
-### Parsing a File Upload
-
-```typescript
-const fileInput = document.querySelector<HTMLInputElement>('#csv-upload');
-
-fileInput?.addEventListener('change', (event) => {
-  const file = (event.target as HTMLInputElement).files?.[0];
-  if (!file) return;
-
-  Papa.parse(file, {
-    header: true,
-    dynamicTyping: true,
-    skipEmptyLines: true,
-    worker: true,           // Use web worker for large files
-    chunk: (results, parser) => {
-      // Process in chunks for large files
-      processChunk(results.data);
-    },
-    complete: () => {
-      console.log('Parsing complete');
-    },
-    error: (error) => {
-      console.error('Parse error:', error.message);
-    },
-  });
-});
-```
-
-### Generating CSV (Export)
-
-```typescript
-const data = [
-  { name: 'John Doe', email: 'john@example.com', age: 30 },
-  { name: 'Jane Smith', email: 'jane@example.com', age: 25 },
-];
-
-const csv = Papa.unparse(data, {
-  quotes: true,           // Quote all fields
-  delimiter: ',',
-  newline: '\r\n',
-  header: true,
-  columns: ['name', 'email', 'age'], // Control column order
-});
-
-// Download
-const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-const url = URL.createObjectURL(blob);
-const link = document.createElement('a');
-link.href = url;
-link.download = 'export.csv';
-link.click();
-URL.revokeObjectURL(url);
-```
-
----
-
-## 2. excellentexport
-
-Frontend library that exports HTML tables or JS arrays directly to XLSX/CSV. Zero dependencies.
-
-### Installation
-
-```bash
-pnpm add excellentexport
-```
-
-### Export HTML Table to XLSX
-
-```typescript
-import ExcellentExport from 'excellentexport';
-
-const anchor = document.createElement('a');
-const table = document.getElementById('data-table');
-
-ExcellentExport.convert(
-  { anchor, filename: 'report', format: 'xlsx' },
-  [
-    {
-      name: 'Sheet1',              // Sheet name
-      from: { table },             // Source HTML table element
-      fixValue: (value, row, col) => {
-        // Transform cell values before export
-        return value?.toString().trim() ?? '';
-      },
-    },
-  ]
-);
-
-anchor.click();
-```
-
-### Export from Array Data
-
-```typescript
-ExcellentExport.convert(
-  { anchor, filename: 'export', format: 'xlsx' },
-  [
-    {
-      name: 'Data',
-      from: {
-        array: [
-          ['Name', 'Email', 'Status'],      // Header row
-          ['John Doe', 'john@ex.com', 'Active'],
-          ['Jane Smith', 'jane@ex.com', 'Pending'],
-        ],
-      },
-    },
-  ]
-);
-```
-
----
-
-## 3. exceljs
-
-Full-featured Excel generation for Node.js (backend/Cloud Functions). Supports styling, formulas, images, and streaming.
-
-### Installation
-
-```bash
-pnpm add exceljs
-```
-
-### Creating a Workbook
-
-```typescript
-import ExcelJS from 'exceljs';
-
-const workbook = new ExcelJS.Workbook();
-workbook.creator = 'A3 Platform';
-workbook.created = new Date();
-
-const worksheet = workbook.addWorksheet('Enrollments', {
-  properties: { tabColor: { argb: '1a73e8' } },
-  pageSetup: { orientation: 'landscape', fitToPage: true },
-});
-```
-
-### Defining Columns and Adding Rows
-
-```typescript
-worksheet.columns = [
-  { header: 'Name', key: 'name', width: 25 },
-  { header: 'Email', key: 'email', width: 30 },
-  { header: 'Status', key: 'status', width: 15 },
-  { header: 'Enrolled', key: 'enrolledAt', width: 20 },
-  { header: 'Amount', key: 'amount', width: 15, style: { numFmt: '$#,##0.00' } },
-];
-
-// Add rows
-worksheet.addRow({ name: 'John Doe', email: 'john@ex.com', status: 'Active', enrolledAt: new Date(), amount: 1500 });
-worksheet.addRows(dataArray); // Bulk add
-```
-
-### Styling
-
-```typescript
-// Style header row
-const headerRow = worksheet.getRow(1);
-headerRow.font = { bold: true, color: { argb: 'FFFFFF' }, size: 12 };
-headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: '1a73e8' } };
-headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
-headerRow.height = 25;
-
-// Conditional styling per cell
-worksheet.eachRow((row, rowNumber) => {
-  if (rowNumber > 1) {
-    const statusCell = row.getCell('status');
-    if (statusCell.value === 'Active') {
-      statusCell.font = { color: { argb: '34a853' } };
-    }
-  }
-});
-
-// Borders
-worksheet.eachRow((row) => {
-  row.eachCell((cell) => {
-    cell.border = {
-      top: { style: 'thin' },
-      left: { style: 'thin' },
-      bottom: { style: 'thin' },
-      right: { style: 'thin' },
-    };
-  });
-});
-
-// Auto-filter
-worksheet.autoFilter = 'A1:E1';
-
-// Freeze header row
-worksheet.views = [{ state: 'frozen', ySplit: 1 }];
-```
-
-### Saving (Cloud Functions)
-
-```typescript
-// Write to buffer
-const buffer = await workbook.xlsx.writeBuffer();
-
-// Write to file
-await workbook.xlsx.writeFile('/tmp/report.xlsx');
-
-// In Cloud Functions — return as response
-res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-res.setHeader('Content-Disposition', 'attachment; filename=report.xlsx');
-res.send(Buffer.from(buffer));
-```
-
----
-
-## 4. export-to-csv
-
-Minimal frontend CSV generator. No parsing capability — export only.
-
-### Installation
-
-```bash
-pnpm add export-to-csv
-```
-
-### Usage
-
-```typescript
-import { mkConfig, generateCsv, download } from 'export-to-csv';
-
-const csvConfig = mkConfig({
-  fieldSeparator: ',',
-  quoteStrings: true,
-  decimalSeparator: '.',
-  showLabels: true,
-  showTitle: false,
-  useTextFile: false,
-  useBom: true,              // UTF-8 BOM for Excel compatibility
-  useKeysAsHeaders: true,
-  filename: 'enrollments',
-});
-
-const data = [
-  { name: 'John Doe', email: 'john@example.com', plan: 'Premium' },
-  { name: 'Jane Smith', email: 'jane@example.com', plan: 'Basic' },
-];
-
-const csv = generateCsv(csvConfig)(data);
-download(csvConfig)(csv);
-```
-
-### Custom Headers
-
-```typescript
-const csvConfig = mkConfig({
-  useKeysAsHeaders: false,
-  columnHeaders: [
-    { key: 'name', displayLabel: 'Full Name' },
-    { key: 'email', displayLabel: 'Email Address' },
-    { key: 'plan', displayLabel: 'Plan Type' },
-  ],
-  filename: 'enrollments',
-});
-```
-
----
-
-## 5. node-xlsx
-
-Lightweight XLSX read/write for Node.js. No styling — just data.
-
-### Installation
-
-```bash
-pnpm add node-xlsx
-```
-
-### Reading XLSX
-
-```typescript
-import xlsx from 'node-xlsx';
-
-const workSheetsFromBuffer = xlsx.parse(buffer);
-// Returns: [{ name: 'Sheet1', data: [['A1', 'B1'], ['A2', 'B2']] }]
-
-const firstSheet = workSheetsFromBuffer[0];
-const headers = firstSheet.data[0];     // First row
-const rows = firstSheet.data.slice(1);  // Data rows
-```
-
-### Writing XLSX
-
-```typescript
-import xlsx from 'node-xlsx';
-
-const data = [
-  ['Name', 'Email', 'Status'],       // Header row
-  ['John Doe', 'john@ex.com', 'Active'],
-  ['Jane Smith', 'jane@ex.com', 'Pending'],
-];
-
-const sheetOptions = {
-  '!cols': [{ wch: 20 }, { wch: 30 }, { wch: 15 }], // Column widths
-};
-
-const buffer = xlsx.build([
-  { name: 'Enrollments', data, options: sheetOptions },
-  { name: 'Summary', data: summaryData },
-]);
-
-// Write to file or send as response
-fs.writeFileSync('/tmp/report.xlsx', buffer);
-```
-
----
-
-## 6. xlsx (SheetJS)
-
-The most comprehensive spreadsheet library. Full read/write for XLSX, CSV, and many other formats.
-
-### Installation
-
-```bash
-pnpm add xlsx
-```
-
-### Reading Files
-
-```typescript
-import * as XLSX from 'xlsx';
-
-// From buffer
-const workbook = XLSX.read(buffer, { type: 'buffer' });
-
-// From file (Node)
-const workbook = XLSX.readFile('/path/to/file.xlsx');
-
-// Sheet names
-console.log(workbook.SheetNames); // ['Sheet1', 'Sheet2']
-
-// Get sheet
-const sheet = workbook.Sheets['Sheet1'];
-
-// Convert to JSON
-const data = XLSX.utils.sheet_to_json(sheet);
-// => [{ Name: 'John', Email: 'john@ex.com' }, ...]
-
-// Convert to array of arrays
-const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-```
-
-### Writing Files
-
-```typescript
-import * as XLSX from 'xlsx';
-
-// From array of objects
-const data = [
-  { Name: 'John Doe', Email: 'john@ex.com', Amount: 1500 },
-  { Name: 'Jane Smith', Email: 'jane@ex.com', Amount: 2000 },
-];
-
-const worksheet = XLSX.utils.json_to_sheet(data);
-
-// Set column widths
-worksheet['!cols'] = [{ wch: 20 }, { wch: 30 }, { wch: 15 }];
-
-const workbook = XLSX.utils.book_new();
-XLSX.utils.book_append_sheet(workbook, worksheet, 'Enrollments');
-
-// Write to buffer
-const buffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' });
-
-// Write to file (Node)
-XLSX.writeFile(workbook, '/tmp/report.xlsx');
-
-// Write to binary string (browser download)
-const binaryString = XLSX.write(workbook, { bookType: 'xlsx', type: 'binary' });
-```
-
-### Browser Download Helper
-
-```typescript
-function downloadXlsx(workbook: XLSX.WorkBook, filename: string) {
-  const wbout = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
-  const blob = new Blob([wbout], { type: 'application/octet-stream' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${filename}.xlsx`;
-  a.click();
-  URL.revokeObjectURL(url);
+# CSV and Excel in A3
+
+Spreadsheet work goes through two Ember services and one backend utility. Do not import the
+libraries directly in components or routes; call the service. `exceljs` is not installed
+anywhere in A3.
+
+| Where | Library | Used for |
+|---|---|---|
+| `app/services/csv.ts` (`csv`) | `papaparse` `parse`, `xlsx` (SheetJS) `read`/`sheet_to_json` | **Import**: CSV or XLSX file to `Record<string, string>[]` |
+| `app/services/xlsx.ts` (`xlsx`) | `excellentexport`, `xlsx` (SheetJS) | **Client-side export**: array of rows to a downloaded `.xlsx` |
+| `functions/src/utils/export.ts` | `export-to-csv`, `node-xlsx` | **Server-side export** of whole collections to CSV/XLSX in Cloud Storage |
+| `app/utils/zip-files.ts` | `fflate` `zipSync` | Zipping `File`s the browser already holds |
+| `app/utils/download.ts` | none | Clicking an anchor for a data URL (`download(base64DataUri, name)`) |
+
+The npm `xlsx` package stops at 0.18.5. Newer SheetJS releases (including parser security
+fixes) are published only on cdn.sheetjs.com, so `pnpm update` will not move it.
+
+## Import: `csv` service
+
+```ts
+import { service } from '@ember/service';
+import Component from '@glimmer/component';
+import { tracked } from '@glimmer/tracking';
+import type Csv from 'a3/services/csv';
+
+export default class Importer extends Component {
+  @service declare csv: Csv;
+
+  @tracked rows: Record<string, string>[] = [];
+
+  parse = async (file: File) => {
+    const rows = await this.csv.parse(file); // CSV or .xlsx, detected by extension or MIME type
+    this.rows = this.csv.trim(rows); // trims header keys, drops blank headers
+  };
 }
 ```
 
----
+- `parse(file)` returns `Promise<Record<string, string>[]>`, keyed by header row, with
+  all-empty rows removed.
+  - CSV goes through Papa with `header: true, skipEmptyLines: true`.
+  - XLSX reads only the **first sheet** with `cellDates: true` and
+    `sheet_to_json(…, { defval: '', blankrows: false, raw: false })`. Every cell is coerced to a
+    string (dates become ISO strings) and SheetJS `__EMPTY*` columns are dropped.
+- The result is wrapped in `waitForPromise` from `@ember/test-waiters`, so `await click(…)` in
+  tests waits for the rows. Keep that if you add another parse path.
+- Callers: `app/components/editors/csv-import.gts` (generic, with a column-to-attribute
+  `schema` mapping, `belongsTo` lookups by id, and a `[Notes]` pseudo-target),
+  `app/components/csv-import.gts` (enrollments), and
+  `app/components/enrollment-log-import.gts`.
 
-## A3 Service Patterns
+## Client-side export: `xlsx` service
 
-### Frontend CSV Service
+```ts
+// Types exported by app/services/xlsx.ts, and the shape of its two methods
+export interface RichCell { text: string; hyperlink?: string }
+export type SheetCell = string | null | undefined | RichCell;
+export interface XlsxSheet { name: string; data: SheetCell[][] }
 
-```typescript
-// app/services/csv.ts
-import Service from '@ember/service';
-import Papa from 'papaparse';
-
-export default class CsvService extends Service {
-  parse(file: File): Promise<{ data: Record<string, unknown>[]; errors: Papa.ParseError[] }> {
-    return new Promise((resolve) => {
-      Papa.parse(file, {
-        header: true,
-        dynamicTyping: true,
-        skipEmptyLines: true,
-        complete: (results) => resolve({ data: results.data, errors: results.errors }),
-      });
-    });
-  }
-
-  download(data: Record<string, unknown>[], filename: string, columns?: string[]) {
-    const csv = Papa.unparse(data, { columns });
-    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }); // BOM for Excel
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${filename}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+interface XlsxServiceMethods {
+  export(data: SheetCell[][], options: { sheetName?: string; fileName?: string }): void;
+  exportBook(sheets: XlsxSheet[], options: { fileName?: string }): boolean; // false if no sheets
 }
 ```
 
-### Backend XLSX Service (Cloud Functions)
+- `export` writes one sheet through `ExcellentExport.convert({ format: 'xlsx', filename,
+  openAsDownload: true }, [{ name, from: { array } }])`. `RichCell`s are flattened to text.
+- `exportBook` builds a multi-sheet workbook with SheetJS (`aoa_to_sheet`,
+  `book_append_sheet`, `writeFile`). It keeps hyperlinks (`cell.l = { Target }`) and sanitizes
+  and dedupes sheet names to Excel's 31-character limit.
+- Row 0 is the header row. Translate headers with `intl.t('models.<model>.attrs.<attr>.label')`.
 
-```typescript
-// functions/src/services/xlsx.ts
-import ExcelJS from 'exceljs';
+From `app/templates/admin/carriers/carrier.gts`:
 
-export async function generateReport(
-  data: Record<string, unknown>[],
-  columns: { key: string; header: string; width?: number }[]
-): Promise<Buffer> {
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('Report');
+```ts
+const headers = [
+  this.intl.t('models.user.attrs.lastName.label'),
+  // …
+  this.intl.t('models.producer.attrs.npn.label'),
+];
+const records = data.users.map(({ lastName, firstName, email, npn }) => [lastName, firstName, email, npn]);
 
-  sheet.columns = columns.map((col) => ({
-    header: col.header,
-    key: col.key,
-    width: col.width ?? 20,
-  }));
-
-  sheet.addRows(data);
-
-  // Style header
-  const headerRow = sheet.getRow(1);
-  headerRow.font = { bold: true, color: { argb: 'FFFFFF' } };
-  headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: '1a73e8' } };
-
-  sheet.autoFilter = { from: 'A1', to: `${String.fromCharCode(64 + columns.length)}1` };
-  sheet.views = [{ state: 'frozen', ySplit: 1 }];
-
-  const buffer = await workbook.xlsx.writeBuffer();
-  return Buffer.from(buffer);
-}
+this.xlsx.export([headers, ...records], {
+  fileName: `export_${this.args.model.carrier.name}_${this.intl.t('models.user.plural')}`,
+});
 ```
 
-## Common Pitfalls
+Other callers: `app/templates/admin/agencies/agency.gts`, `app/components/tma/purl-log.gts`
+(`export`), and `app/controllers/admin/reports/contracts.ts` (`exportBook`, which shows a
+warning flash for an empty export).
 
-1. **UTF-8 BOM:** Excel does not auto-detect UTF-8 in CSV files. Prepend `\ufeff` (BOM) to ensure proper encoding.
-2. **Date formatting:** Excel serial dates differ from JS Date. Use exceljs `numFmt` or SheetJS date utilities.
-3. **Large datasets:** For 10k+ rows, use papaparse `worker: true` and chunked processing. For exceljs, use streaming mode with `workbook.xlsx.write(stream)`.
-4. **Memory on Cloud Functions:** Cloud Functions have limited memory. For very large exports, stream to Cloud Storage instead of building in memory.
-5. **Column order:** papaparse and SheetJS may reorder columns alphabetically. Use the `columns` option explicitly to control order.
+## Server-side export (large or filtered lists)
+
+Lists export whole Firestore queries on the backend instead of in the browser:
+
+1. The list controller creates an `export` record, e.g. `app/controllers/admin/clients/list.ts`
+   `createExport`: `store.createRecord('export', { collectionName, params, sortBy,
+   sortAscending, name })`. `params` comes from the list query's meta. The export editor
+   (`app/components/editors/export.gts`) sets `columns` as a JSON string of
+   `{ fieldPath: label }`. Saving goes through `@notify(tKey('models.export.actions.save.success'), …)`
+   and then transitions to `admin.settings.exports`.
+2. `functions/src/firestore/exports/write.ts` (`initiate`, `onDocumentWritten` on
+   `exports/{export}` with 8 GiB memory and a 540 s timeout) runs while `status === 'building'`.
+   It first rebuilds the scope with `secureExportScope`. Admins pass through. Everyone else may
+   export only `AGENT_COLLECTIONS` (`clients`, `enrollments`), with single-segment columns or
+   dotted columns from `AGENT_ALLOWED_DOTTED_COLUMNS`, and gets `user == self` forced into the
+   params. It then calls `getData` →
+   `extractFields` (`deepFind` follows dotted paths and `DocumentReference`s with a per-export
+   cache) → `writeFile` → `uploadFile` → `removeFile`. Finally it sets `{ status: 'complete',
+   url, size }`, or `{ status: 'error' }` on failure.
+3. `functions/src/utils/export.ts` details:
+   - `writeFile(columns, rows, { isCSV })` writes into its own `mkdtemp` folder. CSV uses
+     `export-to-csv` (`mkConfig({ columnHeaders: [{ key, displayLabel }] })`, `generateCsv`,
+     `asString`). XLSX uses `node-xlsx` `build([{ name: 'Export', data, options: {} }])`.
+   - `uploadFile(id, file)` uploads to `exports/<id>/<name>`, makes it public, and returns the
+     `mediaLink`.
+   - `transform()` normalizes cells: `Timestamp` becomes a midnight `Date`, arrays are joined
+     with `\n`, and some name/email/address fields are upper-cased.
+   - `getData` falls back to an in-memory sort when Firestore reports a missing composite index
+     (error code 9).
+4. `functions/src/https/stripe/commissions.ts` reuses `writeFile(…, { isCSV: true })` +
+   `uploadFile` + `removeFile` for commission CSVs.
+
+Export columns come from the schemas the route template passes to `EditorsExport @schemas`.
+For example, `app/templates/admin/clients/list.gts` passes `@controller.schemas.default` and
+`.membership`, which come from `schemasClient(this)` in `app/utils/schemas/`. Collection-specific cell logic lives in
+the `extractFields` callback in `exports/write.ts`. A dotted column that agents should be able
+to export must also be added to `AGENT_ALLOWED_DOTTED_COLUMNS`.
+
+## Zips and downloads
+
+- `zipFiles(entries: readonly ZipEntry[]): Promise<Blob>` (`{ name, file }`, `/` for folders).
+  It stores entries without compression (they are PDFs) and renames duplicates to
+  `name (2).ext`. It is used with the re-exported `downloadBlob(blob, name)` in
+  `app/components/enrollment-log-loose-files.gts`.
+- `download(dataUri, name)` is for base64 data URLs, e.g. the merged PDF from the `pdf` service
+  in `app/models/enrollment.ts` `download()` (see the `pdf-tools` skill).
+
+## Tests
+
+Unit tests already cover `tests/unit/services/csv-test.ts`, `xlsx-test.ts`,
+`tests/unit/utils/download-test.ts`, and `zip-files-test.ts`. Backend tests are in
+`functions/src/tests/utils/export-test.ts`, `export-file-test.ts`, and
+`stripe-commissions-export-test.ts`. Extend the matching file. Tests run in CI and are never
+run locally.

@@ -1,77 +1,83 @@
 ## Manipulation
 
-### Add / Subtract
+Every method returns a **new** instance. Day.js is immutable.
+
+### Add / subtract
 
 ```ts
 const d = dayjs('2024-03-15');
-
-// Add
-d.add(7, 'day');          // March 22, 2024
-d.add(1, 'month');        // April 15, 2024
-d.add(1, 'year');         // March 15, 2025
-d.add(2, 'hour');
-d.add(30, 'minute');
-d.add(1, 'week');         // March 22, 2024
-
-// Subtract
-d.subtract(7, 'day');     // March 8, 2024
-d.subtract(1, 'month');   // February 15, 2024
-d.subtract(1, 'year');    // March 15, 2023
-
-// Chaining
-d.add(1, 'month').subtract(1, 'day');  // April 14, 2024
+d.add(7, 'day');
+d.add(1, 'month');
+d.subtract(1, 'year');
+d.add(1, 'month').subtract(1, 'day'); // chaining
 ```
 
-**Valid units:** `year`, `month`, `week`, `day`, `hour`, `minute`, `second`, `millisecond`
-(and their short forms: `y`, `M`, `w`, `d`, `h`, `m`, `s`, `ms`)
+Units: `year`, `month`, `week`, `day`, `hour`, `minute`, `second`, `millisecond` (short
+forms `y`, `M`, `w`, `d`, `h`, `m`, `s`, `ms`). `quarter` needs `quarterOfYear`.
 
-### Start Of / End Of
+### startOf / endOf
 
 ```ts
-const d = dayjs('2024-03-15T10:30:45');
-
-// Start of
-d.startOf('day');     // 2024-03-15 00:00:00.000
-d.startOf('month');   // 2024-03-01 00:00:00.000
-d.startOf('year');    // 2024-01-01 00:00:00.000
-d.startOf('week');    // 2024-03-10 00:00:00.000 (Sunday)
-d.startOf('hour');    // 2024-03-15 10:00:00.000
-
-// End of
-d.endOf('day');       // 2024-03-15 23:59:59.999
-d.endOf('month');     // 2024-03-31 23:59:59.999
-d.endOf('year');      // 2024-12-31 23:59:59.999
-d.endOf('week');      // 2024-03-16 23:59:59.999
+d.startOf('day'); // 00:00:00.000
+d.endOf('day'); // 23:59:59.999
+d.startOf('month');
+d.startOf('week'); // Sunday in the default en locale
+d.startOf('isoWeek'); // Monday (isoWeek plugin)
 ```
 
-**A3 pattern — date range queries:**
-```ts
-// Get all records for current month
-const startOfMonth = dayjs().startOf('month').toDate();
-const endOfMonth = dayjs().endOf('month').toDate();
-
-const records = await this.store.query('timesheet', {
-  filter: {
-    startDate: { gte: startOfMonth },
-    endDate: { lte: endOfMonth },
-  },
-});
-```
-
-### Set Specific Values
+Real A3 pattern: preset date ranges in `app/components/date-range-filter.gts` (extends
+`quarterOfYear`):
 
 ```ts
-const d = dayjs('2024-03-15');
-
-d.year(2025);        // 2025-03-15
-d.month(0);          // 2024-01-15 (0-indexed!)
-d.date(1);           // 2024-03-01
-d.hour(14);          // 2024-03-15 14:00
-d.minute(30);        // 2024-03-15 00:30
-d.second(0);
-d.millisecond(0);
+get presets(): Preset[] {
+  const date = dayjs();
+  return [
+    {
+      name: this.intl.t('components.dateRangeFilter.today'),
+      startAt: date.startOf('day').toDate(),
+      endAt: date.endOf('day').toDate(),
+    },
+    {
+      name: this.intl.t('components.dateRangeFilter.last7Days'),
+      startAt: date.subtract(7, 'day').startOf('day').toDate(),
+      endAt: date.endOf('day').toDate(),
+    },
+    // …
+  ];
+}
 ```
 
-**Warning:** `.month()` is 0-indexed! January = 0, December = 11.
+Convert back with `.toDate()` before you assign to a model attr or pass to a Firestore
+`where(…)`. Neither accepts a Dayjs.
 
----
+### Setters
+
+```ts
+d.year(2025);
+d.month(0); // January (0-indexed)
+d.date(1);
+d.hour(14);
+dayjs().weekday(8); // weekday plugin: 0 = this week's Sunday (en), so 8 = next Monday (app/components/weekly-hours.gts)
+```
+
+### Durations (`duration` plugin)
+
+Used in `app/models/enrollment.ts` to show elapsed time:
+
+```ts
+private getTimeDiff(startDate: Date, endDate?: Date): string {
+  const start = dayjs(startDate);
+  const end = dayjs(endDate);
+
+  const diff = end.diff(start);
+  const duration = dayjs.duration(diff);
+
+  const days = Math.round(duration.asDays()).toString();
+  const hours = Math.round(duration.asHours() % 24).toString();
+  const minutes = Math.round(duration.asMinutes() % 60).toString();
+
+  return `${days}d ${hours}h ${minutes}m`;
+}
+```
+
+`duration.humanize()` also needs `relativeTime`.

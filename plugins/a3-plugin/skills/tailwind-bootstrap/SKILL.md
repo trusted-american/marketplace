@@ -1,216 +1,91 @@
 ---
 name: tailwind-bootstrap
-description: Tailwind CSS 4 and Bootstrap 5 styling reference — how A3 uses both frameworks together, utility classes, component styling, and responsive design patterns
-version: 0.1.0
+description: How A3 styles UI — Tailwind 4 with the tw: prefix (theme + utilities layers only, no preflight), Bootstrap 5.3 CSS loaded globally under the design system, @trusted-american/ember components for UI, and dark mode via [data-bs-theme='dark']
+version: 0.2.0
 ---
 
-# Tailwind CSS & Bootstrap Styling Reference
+# Styling in A3: Tailwind (`tw:`) + Bootstrap CSS + the Design System
 
-## A3 Styling Stack
+## The Rules
 
-A3 uses BOTH Tailwind CSS and Bootstrap:
-- **Tailwind CSS 4** — Primary utility-class framework (via @tailwindcss/vite)
-- **Bootstrap 5** — UI component framework (modals, forms, grid, dropdowns)
-- Both are available in every component
+1. **UI comes from `@trusted-american/ember`** — `Button`, `FormInput`, `Modal`, `Card`,
+   `Badge`, `Alert`, `Table`, `Spinner`, `Placeholder`, `Nav`, … Raw Bootstrap component
+   markup (`btn`, `form-control`, `modal`, `card-body`, `spinner-border`) is close to zero in
+   A3 and must not be added. See `taia-design-system`.
+2. **Layout and spacing use Tailwind with the `tw:` prefix** — `tw:flex tw:gap-2`, never
+   `flex gap-2`. It is in ~500 `.gts` files.
+3. **Bootstrap utilities only where the DS/Tailwind don't cover it**, mostly theme-aware
+   colors that follow dark mode: `text-secondary`, `text-body-secondary`, `bg-body-tertiary`,
+   `small`, `visually-hidden`, `text-reset`.
+4. **No bare strings, no inline colors** — text through `{{t}}`; colors via DS `@color` args,
+   Bootstrap theme utilities, or `tw:` palette classes.
 
-## Tailwind CSS 4
+## How the CSS Is Wired
 
-### Configuration
-Tailwind is loaded via `@tailwindcss/vite` plugin in `vite.config.mjs`. Entry point is `app/styles/app.css`.
+`app/styles/app.css`:
 
-### Common Utility Classes
+```css
+@layer theme, base, components, utilities;
 
-#### Layout
-```
-flex, inline-flex, block, inline-block, grid, hidden
-items-center, items-start, items-end
-justify-center, justify-between, justify-start, justify-end
-flex-col, flex-row, flex-wrap
-gap-1 through gap-12
-```
-
-#### Spacing
-```
-p-0 through p-12 (padding)
-px-4, py-2 (horizontal/vertical padding)
-m-0 through m-12 (margin)
-mx-auto (center horizontally)
-mt-3, mb-4 (specific side margin)
-space-x-2, space-y-3 (child spacing)
+@import 'tailwindcss/theme.css' layer(theme) prefix(tw);
+@import 'tailwindcss/utilities.css' layer(utilities) prefix(tw);
 ```
 
-#### Typography
-```
-text-sm, text-base, text-lg, text-xl, text-2xl
-font-bold, font-semibold, font-medium, font-normal
-text-gray-500, text-gray-700, text-gray-900
-text-center, text-left, text-right
-truncate, line-clamp-2
+- Only the **theme** and **utilities** layers are imported — **no Preflight**, so Bootstrap's
+  reboot stays in charge of base styles.
+- `prefix(tw)` prefixes both classes (`tw:mb-4`) and theme variables
+  (`var(--tw-color-purple-800)`, used in `app.css` to build `.alert-purple`).
+- Bootstrap's full CSS is imported in `ember-cli-build.js`
+  (`app.import('node_modules/bootstrap/dist/css/bootstrap.css')`). Bootstrap's JS is used
+  inside DS components (e.g. `Modal`, `Toast`) — app code doesn't drive it directly.
+- Tailwind is compiled by `@tailwindcss/vite`; Stylelint uses `stylelint-config-tailwindcss`.
+
+## Prefix Syntax (Tailwind 4)
+
+The prefix comes first, then variants, then the utility:
+
+```gts
+<div class="tw:grid tw:grid-cols-1 tw:gap-4 tw:lg:grid-cols-2">
+  <div class="tw:col-span-12 tw:md:col-span-6">…</div>
+</div>
+<div class="tw:flex tw:items-center tw:justify-between tw:mb-6">…</div>
+<span class="tw:truncate tw:text-sm tw:font-semibold">…</span>
+<div class="tw:hover:shadow-lg tw:w-[75vw]">…</div>
 ```
 
-#### Colors (A3 Palette)
-```
-text-primary, bg-primary (Bootstrap's primary color)
-text-muted, text-secondary
-bg-white, bg-gray-50, bg-gray-100
-border-gray-200, border-gray-300
-```
+Most-used in A3: `tw:col-span-12`, `tw:flex`, `tw:grid`, `tw:items-center`, `tw:gap-2/3/4/6`,
+`tw:mb-0/4/6`, `tw:grow`, `tw:text-sm`, `tw:text-gray-400`, `tw:flex-col`,
+`tw:justify-between`, `tw:truncate`, `tw:min-w-0`.
 
-#### Borders & Rounded
-```
-border, border-0, border-t, border-b
-rounded, rounded-md, rounded-lg, rounded-full
-shadow-sm, shadow, shadow-md, shadow-lg
-```
+Form editors lay fields out on a 12-column grid — copy `app/components/editors/brand.gts`:
 
-#### Width & Height
-```
-w-full, w-1/2, w-1/3, w-auto
-h-full, h-screen, h-auto
-max-w-md, max-w-lg, max-w-xl
-min-h-screen
-```
-
-#### Responsive Prefixes
-```
-sm:  (≥640px)
-md:  (≥768px)
-lg:  (≥1024px)
-xl:  (≥1280px)
-2xl: (≥1536px)
-
-Example: "hidden md:block" — hidden on mobile, visible on md+
-```
-
-## Bootstrap 5
-
-### Grid System
-```html
-<div class="container-fluid">
-  <div class="row">
-    <div class="col-12 col-md-6 col-lg-4">Column</div>
-    <div class="col-12 col-md-6 col-lg-8">Column</div>
+```gts
+<div class="tw:grid tw:gap-4">
+  <div class="tw:col-span-12">
+    <FormInput @value={{@model.name}} @label={{t "models.brand.attrs.name"}} @id="name"
+      @isRequired={{true}} @requiredLabel={{t "buttons.required"}}
+      @onChange={{fn (mut @model.name)}} data-test-name />
   </div>
 </div>
 ```
 
-### Forms
-```html
-<div class="mb-3">
-  <label class="form-label">Email</label>
-  <input type="email" class="form-control" />
-  <div class="form-text">Helper text</div>
-</div>
+## Dark Mode
 
-<div class="mb-3">
-  <label class="form-label">Status</label>
-  <select class="form-select">
-    <option>Active</option>
-    <option>Inactive</option>
-  </select>
-</div>
+The application template calls the DS `theme` helper (`{{theme this.theme}}`, with
+`@localStorage theme`), which sets `data-bs-theme` on `<html>`. Dark styling therefore comes
+from Bootstrap's theme variables, and custom CSS targets `[data-bs-theme='dark'] …`
+(see `app/styles/app.css`). A3 has **no** Tailwind `dark:` variants — prefer theme-aware
+Bootstrap color utilities or DS colors over fixed `tw:` colors where contrast matters. Charts
+re-theme through the `chart-theme` service.
 
-<div class="form-check">
-  <input type="checkbox" class="form-check-input" />
-  <label class="form-check-label">Remember me</label>
-</div>
-```
+## Custom CSS
 
-### Buttons
-```html
-<button class="btn btn-primary">Primary</button>
-<button class="btn btn-secondary">Secondary</button>
-<button class="btn btn-success">Success</button>
-<button class="btn btn-danger">Danger</button>
-<button class="btn btn-warning">Warning</button>
-<button class="btn btn-outline-primary">Outline</button>
-<button class="btn btn-sm">Small</button>
-<button class="btn btn-lg">Large</button>
-```
-
-### Alerts
-```html
-<div class="alert alert-success">Success message</div>
-<div class="alert alert-danger">Error message</div>
-<div class="alert alert-warning">Warning message</div>
-<div class="alert alert-info">Info message</div>
-```
-
-### Badges
-```html
-<span class="badge bg-primary">Primary</span>
-<span class="badge bg-success">Active</span>
-<span class="badge bg-danger">Cancelled</span>
-<span class="badge bg-warning text-dark">Pending</span>
-```
-
-### Cards
-```html
-<div class="card">
-  <div class="card-header">Title</div>
-  <div class="card-body">
-    <h5 class="card-title">Card Title</h5>
-    <p class="card-text">Content</p>
-  </div>
-  <div class="card-footer">Footer</div>
-</div>
-```
-
-### Tables
-```html
-<table class="table table-striped table-hover">
-  <thead>
-    <tr>
-      <th>Name</th>
-      <th>Status</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>John Doe</td>
-      <td><span class="badge bg-success">Active</span></td>
-    </tr>
-  </tbody>
-</table>
-```
-
-### Modals (Bootstrap JS)
-```html
-<div class="modal show d-block">
-  <div class="modal-dialog">
-    <div class="modal-content">
-      <div class="modal-header">
-        <h5 class="modal-title">Title</h5>
-        <button class="btn-close"></button>
-      </div>
-      <div class="modal-body">Content</div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary">Cancel</button>
-        <button class="btn btn-primary">Save</button>
-      </div>
-    </div>
-  </div>
-</div>
-```
-
-### Spinners
-```html
-<div class="spinner-border" role="status">
-  <span class="visually-hidden">Loading...</span>
-</div>
-<div class="spinner-border spinner-border-sm"></div>
-```
-
-## A3 Styling Conventions
-
-1. **Prefer Tailwind** for new components (layout, spacing, typography)
-2. **Use Bootstrap** for form controls, buttons, badges, modals, tables, cards
-3. **Mixing is OK** — `class="card p-4 flex items-center"` (Bootstrap card + Tailwind spacing)
-4. **Responsive design** — mobile-first, use Tailwind responsive prefixes
-5. **Dark mode** — check if A3 supports dark mode before adding dark: prefixes
-6. **No custom CSS** unless absolutely necessary — prefer utility classes
+Global rules live in `app/styles/app.css`, sectioned by feature (e.g. `/* echarts */`).
+Reach for it only when utilities and DS args can't express the style. A few components embed
+a `<style>` block for component-specific CSS (e.g. `app/components/client-status-progress.gts`).
 
 ## Further Investigation
 
-- **Tailwind CSS Docs**: https://tailwindcss.com/docs
-- **Bootstrap 5 Docs**: https://getbootstrap.com/docs/5.3/
+- Tailwind 4 docs (search "prefix"): https://tailwindcss.com/docs
+- Bootstrap 5.3 color modes and utilities: https://getbootstrap.com/docs/5.3/customize/color-modes/
+- DS component args: `taia-design-system` skill

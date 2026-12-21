@@ -1,282 +1,158 @@
 ---
 name: express-http
-description: Express.js HTTP app pattern reference — A3's create-http-app utility used across 6 backend files for Cloud Function HTTPS endpoints
-version: 0.1.0
+description: A3's createHttpApp Express 5 pattern for Cloud Functions — createHttpApp(options?: { disableAuthentication }) with CORS + Firebase ID-token auth that loads users/{uid} into res.locals.authUser, typed app.get/post routes, HttpStatus responses, JSON:API documents for Ember Data adapters, export default onRequest(opts, app), camelCase export names matching FirebaseAdapter.pathForType, and why webhooks are separate raw onRequest functions
+version: 0.2.0
 ---
 
+# createHttpApp — Express REST apps on Cloud Functions
 
-# Express.js HTTP App Pattern Reference
+~25 functions in `functions/src/https/{stripe,pandadoc,mailgun,algolia,firebase}/` are small
+Express 5 apps built by `createHttpApp()` (`functions/src/utils/create-http-app.ts`) and served
+by `onRequest`. They exist so Ember Data models (`stripe/*`, `pandadoc/*`, `mailgun/*`,
+`algolia/api-key`, `firebase/user`) can load through `app/adapters/firebase.ts`.
 
-A3 uses a standardized `create-http-app` utility to create Express.js applications that are deployed as Firebase Cloud Functions HTTPS endpoints. This skill covers the utility pattern, CORS configuration, authentication middleware, route definition, error handling, TypeScript typing, and the relationship between Express and `firebase-functions`.
+**For new request/response work that isn't an Ember Data model, write an `onCall` callable
+instead** (see the `cloud-functions` skill). Webhooks are not createHttpApp apps either.
 
----
+## What `createHttpApp` does (the whole utility)
 
-## How to use this skill
+```ts
+export interface Locals {
+  authUser: UserModel;
+}
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+interface Options {
+  disableAuthentication: boolean;
+}
 
-| File | Covers |
-|------|--------|
-| `reference/02-the-create-http-app-utility-utils-create-http-ap.md` | The `create-http-app` Utility — `utils/create-http-app.ts` |
-| `reference/03-authentication-middleware.md` | Authentication Middleware |
-| `reference/04-route-definition-pattern.md` | Route Definition Pattern |
-| `reference/05-express-to-cloud-functions-mapping.md` | Express to Cloud Functions Mapping |
-| `reference/07-error-handling-patterns.md` | Error Handling Patterns |
-
-## Architecture Overview
-
-### File Map
-
-| File | Purpose |
-|---|---|
-| `functions/src/utils/create-http-app.ts` | Factory function that creates a configured Express app |
-| `functions/src/stripe/index.ts` | Stripe HTTP app — uses create-http-app |
-| `functions/src/pandadoc/index.ts` | PandaDoc HTTP app — uses create-http-app |
-| `functions/src/algolia/index.ts` | Algolia HTTP app — uses create-http-app |
-| `functions/src/mailgun/index.ts` | Mailgun HTTP app — uses create-http-app |
-| `functions/src/openai/index.ts` | OpenAI HTTP app — uses create-http-app |
-| `functions/src/neon/index.ts` | Neon/PostgreSQL HTTP app — uses create-http-app |
-
-### Pattern Summary
-
-Every external service integration in A3 follows the same pattern:
-
-1. Import `createHttpApp` from the utility.
-2. Define routes with Express Router.
-3. Pass the router to `createHttpApp`.
-4. Export the Express app wrapped in `onRequest` from `firebase-functions/v2/https`.
-
----
-## Request/Response TypeScript Typing
-
-### Extending Express Types
-
-```typescript
-// functions/src/types/express.d.ts
-import { Request } from 'express';
-
-declare global {
-  namespace Express {
-    interface Request {
-      rawBody?: Buffer;
-      user?: {
-        uid: string;
-        email: string;
-        organizationId: string;
-        role: string;
-      };
-    }
-  }
+export function createHttpApp(options?: Options): Express {
+  const app = express();
+  app.use(cors({ origin: true }));
+  // authenticate middleware:
+  //  - no Authorization header + disableAuthentication → next() with no authUser
+  //  - header must be `Bearer <Firebase ID token>`, else 401
+  //  - getAuth().verifyIdToken(token) → reads users/{uid} via converter(UserModel)
+  //  - missing user doc or bad token → captureException + 401
+  //  - res.locals.authUser = { ...user, id }; Sentry scope.setUser({ id, email })
+  app.use(authenticate);
+  return app;
 }
 ```
 
-### Typed Request Bodies
+That's all: no router argument, no `basePath`, no body parser (Cloud Functions already parses
+JSON into `req.body` and keeps `req.rawBody`), no error middleware, no role middleware. There
+are no `utils/auth-middleware.ts`, `requireRole`, `utils/errors.ts` or `utils/validate.ts` files.
 
-```typescript
-interface CreateCheckoutSessionBody {
-  priceId: string;
-  successUrl?: string;
-  cancelUrl?: string;
-  metadata?: Record<string, string>;
-}
+## Writing a route
 
-export async function createCheckoutSession(
-  req: Request<{}, {}, CreateCheckoutSessionBody>,
-  res: Response,
-): Promise<void> {
-  const { priceId, successUrl, cancelUrl, metadata } = req.body;
-  // priceId is typed as string
-  // ...
-}
-```
-
-### Typed Route Parameters
-
-```typescript
-interface CustomerParams {
-  id: string;
-}
-
-export async function getCustomer(
-  req: Request<CustomerParams>,
-  res: Response,
-): Promise<void> {
-  const { id } = req.params;
-  // id is typed as string
-  // ...
-}
-```
-
-### Typed Query Parameters
-
-```typescript
-interface ListQuery {
-  limit?: string;
-  offset?: string;
-  status?: string;
-}
-
-export async function listCustomers(
-  req: Request<{}, {}, {}, ListQuery>,
-  res: Response,
-): Promise<void> {
-  const limit = parseInt(req.query.limit || '20', 10);
-  const offset = parseInt(req.query.offset || '0', 10);
-  const status = req.query.status;
-  // ...
-}
-```
-
----
-## Request Validation Middleware
-
-```typescript
-// functions/src/utils/validate.ts
-import { Request, Response, NextFunction } from 'express';
-
-interface ValidationSchema {
-  body?: Record<string, { required?: boolean; type?: string; enum?: string[] }>;
-  params?: Record<string, { required?: boolean; type?: string }>;
-  query?: Record<string, { required?: boolean; type?: string }>;
-}
-
-export function validate(schema: ValidationSchema) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const errors: string[] = [];
-
-    if (schema.body) {
-      for (const [field, rules] of Object.entries(schema.body)) {
-        const value = req.body[field];
-        if (rules.required && (value === undefined || value === null || value === '')) {
-          errors.push(`${field} is required`);
-        }
-        if (value !== undefined && rules.type && typeof value !== rules.type) {
-          errors.push(`${field} must be a ${rules.type}`);
-        }
-        if (value !== undefined && rules.enum && !rules.enum.includes(value)) {
-          errors.push(`${field} must be one of: ${rules.enum.join(', ')}`);
-        }
-      }
-    }
-
-    if (errors.length > 0) {
-      return res.status(400).json({ errors });
-    }
-
-    next();
-  };
-}
-
-// Usage
-router.post(
-  '/checkout/sessions',
-  validate({
-    body: {
-      priceId: { required: true, type: 'string' },
-    },
-  }),
-  createCheckoutSession,
-);
-```
-
----
-## Complete Example: Service Integration File
-
-```typescript
-// functions/src/pandadoc/index.ts
-import { Router } from 'express';
+```ts
+import { captureException } from '@sentry/node';
 import { onRequest } from 'firebase-functions/v2/https';
-import { createHttpApp } from '../utils/create-http-app';
-import { authMiddleware } from '../utils/auth-middleware';
+import type { SingleResourceDoc } from 'jsonapi-typescript';
+import Mailgun from 'mailgun.js';
+import type MailgunDomainModel from '../../models/mailgun/domain.js';
+import { type Locals, createHttpApp } from '../../utils/create-http-app.js';
+import HttpStatus from '../../utils/http-status.js';
 
-import { createDocument, getDocument, sendDocument, downloadDocument, listDocuments } from './documents';
-import { listTemplates, getTemplateDetails } from './templates';
-import { handleFormSubmission } from './forms';
-import { handlePandaDocWebhook } from './notify';
+const app = createHttpApp();
 
-const router = Router();
+app.get<
+  { id: string },                                    // params
+  SingleResourceDoc<'mailgun/domains', Omit<MailgunDomainModel, 'start' | 'end' | 'stats'>>, // response body
+  unknown,                                           // request body
+  unknown,                                           // query
+  Locals                                             // res.locals
+>('/:id', async (req, res) => {
+  const { authUser } = res.locals;
+  const { id } = req.params;
 
-// Webhook — no auth (verified via PandaDoc signature)
-router.post('/notify', handlePandaDocWebhook);
+  if (!id) {
+    res.sendStatus(HttpStatus.NOT_ACCEPTABLE);
+    return;
+  }
+  if (!authUser.permission.isAdmin) {
+    res.sendStatus(HttpStatus.FORBIDDEN);
+    return;
+  }
 
-// Auth required for all other routes
-router.use(authMiddleware);
-
-// Documents
-router.post('/documents', createDocument);
-router.get('/documents', listDocuments);
-router.get('/documents/:id', getDocument);
-router.post('/documents/:id/send', sendDocument);
-router.get('/documents/:id/download', downloadDocument);
-
-// Templates
-router.get('/templates', listTemplates);
-router.get('/templates/:id/details', getTemplateDetails);
-
-// Forms
-router.post('/forms/:id/submit', handleFormSubmission);
-
-const app = createHttpApp({ router });
-
-export const pandadoc = onRequest(
-  {
-    region: 'us-central1',
-    memory: '256MiB',
-    timeoutSeconds: 120, // Document operations can be slow
-  },
-  app,
-);
-```
-
----
-## Testing Express Apps
-
-### Unit Testing Route Handlers
-
-```typescript
-import request from 'supertest';
-import { createHttpApp } from '../utils/create-http-app';
-import { Router } from 'express';
-
-describe('Customer Routes', () => {
-  let app: Express;
-
-  beforeEach(() => {
-    const router = Router();
-    router.get('/customers/:id', getCustomer);
-    app = createHttpApp({ router });
-  });
-
-  it('returns 404 for non-existent customer', async () => {
-    const res = await request(app)
-      .get('/customers/nonexistent')
-      .set('Authorization', 'Bearer valid-test-token');
-
-    expect(res.status).toBe(404);
-    expect(res.body.error).toBe('Customer not found');
-  });
+  try {
+    const mg = new Mailgun(FormData).client({ username: 'api', key: process.env.MAILGUN_API_KEY! });
+    const attributes = (await mg.stats.getDomain(process.env.MAILGUN_DOMAIN!, {
+      event: ['accepted', 'delivered', 'opened', 'failed'],
+    })) as MailgunDomainModel;
+    res.send({ data: { type: 'mailgun/domains', id, attributes } });
+  } catch (error) {
+    captureException(error);
+    res.sendStatus(HttpStatus.INTERNAL_SERVER_ERROR);
+  }
 });
+
+export default onRequest(app);
 ```
+(condensed from `functions/src/https/mailgun/domains.ts`)
 
----
-## Environment Variables
+Conventions:
+- One app per file, routes declared directly on `app` (`app.get/post/put/delete`), paths
+  relative to the function: `'/'` (list/create), `'/:id'`, sub-resources like `'/:id/download'`
+  (`pandadoc/documents.ts`).
+- Always pass the five generics `<Params, ResBody, ReqBody, Query, Locals>` so `req` and
+  `res.locals.authUser` are typed. Body/query types come from the SDK (`Stripe.InvoiceCreateParams`)
+  or a local interface.
+- Authorize inline from `authUser` (`authUser.permission.isAdmin`, `authUser.id === user`,
+  `authUser.stripeAccount === account`). Respond with `res.sendStatus(HttpStatus.X)` and `return`.
+- Wrap every SDK/network call in `try`/`catch` → `captureException(error)` → a status code.
+  Express 5 also turns an unhandled rejection into a 500, but don't rely on it.
+- `HttpStatus` is the enum in `functions/src/utils/http-status.ts` (`OK`, `NOT_ACCEPTABLE`,
+  `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `BAD_REQUEST`, `INTERNAL_SERVER_ERROR`, …).
+- Options: `const RUNTIME_OPTS: HttpsOptions = { minInstances: 1 }; export default onRequest(RUNTIME_OPTS, app);`
+  only where latency matters; `onRequest({ timeoutSeconds: 300 }, app)` for slow reports.
 
-| Variable | Description |
-|---|---|
-| `FRONTEND_URL` | Allowed CORS origin (e.g., `https://app.a3platform.com`) |
-| `ADDITIONAL_CORS_ORIGINS` | Comma-separated additional CORS origins |
-| `NODE_ENV` | `development` or `production` — affects error verbosity |
+## Response shapes
 
----
-## Common Patterns and Best Practices
+| App family | Shape | Frontend serializer |
+|------------|-------|---------------------|
+| `mailgun*`, `pandadoc*`, `algoliaApiKeys`, `firebaseUsers` | JSON:API: `{ data: { type, id, attributes } }` or `{ data: [...] }`, typed with `SingleResourceDoc` / `CollectionResourceDoc` from `jsonapi-typescript`; `type` is the Ember model name (`'pandadoc/document'`) | `app/serializers/firebase.ts` (`JSONAPISerializer`; builds relationship links) and subclasses `mailgun.ts`, `pandadoc.ts` |
+| `stripe*` | Raw Stripe objects / `Stripe.ApiList<T>` | `app/serializers/stripe.ts` (`JSONSerializer`, underscored keys, `has_more` → `meta.hasMore`) |
 
-1. **One Express app per service**: Each external integration (Stripe, PandaDoc, etc.) gets its own Express app and Cloud Function. This enables independent scaling and deployment.
-2. **Webhook routes before auth**: Place webhook endpoints before `router.use(authMiddleware)` so they bypass token verification. Webhooks use their own signature verification.
-3. **Raw body for webhooks**: Set `rawBody: true` in `createHttpApp` options when the app handles webhooks that require signature verification against the raw request body.
-4. **Consistent error format**: All error responses use `{ error: string, code?: string }` format for frontend consistency.
-5. **Request logging**: The built-in logging middleware logs every request method and path. In production, consider adding request ID tracking for correlation.
-6. **CORS origin control**: Never use `origin: '*'` in production. Always specify allowed origins explicitly.
-7. **Timeout awareness**: Cloud Functions have a maximum timeout. Long-running operations (document generation, bulk exports) should use background functions or task queues instead.
-8. **Type safety**: Use `AuthenticatedRequest` after auth middleware to access `req.user` with full TypeScript support. Define typed request bodies, params, and query interfaces.
+Binary downloads set headers and `res.send(buffer)` — `pandadoc/documents.ts` `GET /:id/download`
+exposes `Content-Disposition` via `Access-Control-Expose-Headers`.
+
+## Export name ↔ Ember model
+
+Register the default export in `functions/src/index.ts` under the camelCase name that
+`FirebaseAdapter.pathForType` produces (`/` → `-`, camelize, pluralize):
+`pandadoc/document` → `pandadocDocuments`, `stripe/checkout/session` → `stripeCheckoutSessions`,
+`algolia/api-key` → `algoliaApiKeys`. Add the matching model, adapter (extend
+`app/adapters/firebase.ts` or the integration adapter) and serializer on the frontend.
+
+## `disableAuthentication`
+
+`createHttpApp({ disableAuthentication: true })` lets requests **without** an `Authorization`
+header through with no `authUser` (a header that is present is still verified). Used by
+Stripe apps that anonymous checkout/payment pages call: `stripe/{checkout/sessions,customers,
+invoices,payment-intents,prices,promotion-codes,subscriptions}.ts`. `Locals.authUser` is still
+typed as non-optional, so in these apps check `res.locals.authUser` exists before reading it.
+Prefer an
+unauthenticated `onCall` with a link token for new anonymous flows.
+
+## Webhooks are not createHttpApp apps
+
+Third-party webhooks are standalone `onRequest(async (req, res) => …)` functions without the
+auth middleware: `stripeEvents` (`https/stripe/events.ts`, verifies
+`stripe.webhooks.constructEvent(req.rawBody, signature, process.env.STRIPE_WEBHOOK_SECRET)`),
+`mailgunEvents` (`https/mailgun/events.ts`) and `https_pandadoc_notify` (`https/pandadoc/notify.ts`).
+Their verification is a maintainer decision (#2325). Don't change it unless the task is
+exactly that.
+
+## Testing
+
+`functions/src/tests/utils/http-app.ts`: `serve(fn)` runs the exported function on a local port,
+`seedCaller({ stripeAccount, permission })` creates a user doc + Auth account + ID token,
+`call(url, { method, token, body })` returns the status. Example:
+`functions/src/tests/https/stripe/balances-test.ts`. Register the test in
+`functions/src/tests/index.ts`; CI runs it (never locally).
+
+## Further reading
+
+- Express 5 routing and async errors: https://expressjs.com/en/guide/routing.html
+- `onRequest` with Express: https://firebase.google.com/docs/functions/http-events

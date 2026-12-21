@@ -1,365 +1,147 @@
 ---
 name: qunit-testing
-description: Deep QUnit and ember-qunit testing reference — acceptance, integration, unit tests, qunit-dom assertions, test helpers, and A3-specific testing patterns
-version: 0.1.0
+description: A3 testing reference — QUnit app tests (acceptance .ts, integration .gts, unit .ts) built on the a3/tests/helpers setup wrappers, signIn against seeded emulator accounts, client-SDK seeding with cleanup, .flash-success, design-system data-test hooks, power-select test helpers, behavioural ability tests, CI's acceptance partitions by module name, and the mocha Cloud Functions suite (firebase-functions-test wrap, rules tests on demo-rules, Mailgun stub, index.ts registration)
+version: 0.2.0
 ---
 
-# QUnit & ember-qunit Testing Reference
+# Testing A3
 
-## Test Framework Stack
+> Full, copyable examples: `reference/app-tests.md` (acceptance, integration, unit, abilities,
+> qunit-dom cheat sheet) and `reference/functions-tests.md` (mocha suite in `functions/`).
 
-| Package | Purpose |
-|---------|---------|
-| `qunit` | Core test framework |
-| `ember-qunit` | Ember integration (setupTest, setupRenderingTest, setupApplicationTest) |
-| `qunit-dom` | DOM assertion helpers |
-| `@ember/test-helpers` | Rendering, interaction, routing helpers |
-| `@ember/test-waiters` | Async operation waiting |
-| `ember-test-selectors` | data-test-* attribute support |
-| `testem` | Test runner (browser-based) |
+## Policy
 
-## Test Types
+Tests are **written, never run locally** — no `ember test`, `pnpm test*`, `firebase emulators:*`. CI runs
+them on a **ready-for-review** PR: every job in `.github/workflows/ci.yml` has
+`if: github.event.pull_request.draft == false`, so a draft PR runs nothing. Read results with
+`gh pr checks` / `gh run view --log-failed`.
 
-### Acceptance Tests (Full User Flow)
-```typescript
-import { module, test } from 'qunit';
-import { visit, click, fillIn, currentURL, find, findAll } from '@ember/test-helpers';
-import { setupApplicationTest } from 'ember-qunit';
+CI jobs: **Lint** (`pnpm lint`, includes `ember-tsc --noEmit`, so tests must type-check), five
+**Test (…)** partitions of the app suite, each against its own emulator seeded from `emulator-data/`, and
+**Test (Functions)** (`pnpm test:functions`).
 
-module('Acceptance | authenticated | enrollments', function (hooks) {
-  setupApplicationTest(hooks);
+## Layout and naming
 
-  hooks.beforeEach(async function () {
-    // Setup: authenticate user, seed data in emulator
-  });
+| Kind | Path | Ext | Module name | Setup (from `a3/tests/helpers`) |
+|---|---|---|---|---|
+| Acceptance | `tests/acceptance/{admin,authenticated,tma}/…-test.ts` (+ top level: `login`, `onboarding`, …) | `.ts` | `'Acceptance \| admin/accounting/statements/statement'` — the route path with `/` | `setupApplicationTest` |
+| Integration | `tests/integration/components/<same path as app/components>-test.gts` (also `helpers/`, `modifiers/`) | **`.gts`** | `'Integration \| Component \| editors/carrier-fact'` | `setupRenderingTest` |
+| Unit | `tests/unit/{abilities,adapters,controllers,models,routes,serializers,services,transforms,utils}/…-test.ts` | `.ts` | `'Unit \| Ability \| carrier-fact'`, `'Unit \| Model \| tma referral'` | `setupTest` |
 
-  test('visiting /a3/enrollments shows enrollment list', async function (assert) {
-    await visit('/a3/enrollments');
+Extra modules in one file get a suffix: `'Acceptance | admin/accounting | access'`.
 
-    assert.strictEqual(currentURL(), '/a3/enrollments');
-    assert.dom('[data-test-enrollment-list]').exists();
-    assert.dom('[data-test-enrollment-item]').exists({ count: 5 });
-  });
+**Module names decide which CI job runs the test.** The `Test (…)` matrix in `ci.yml` passes QUnit regex
+filters over `"module: test name"` (`/i` because `ember test` lowercases `--filter`):
 
-  test('creating a new enrollment', async function (assert) {
-    await visit('/a3/enrollments/new');
-
-    await fillIn('[data-test-client-select]', 'John Doe');
-    await fillIn('[data-test-carrier-select]', 'BlueCross');
-    await fillIn('[data-test-plan-select]', 'Gold Plan');
-    await click('[data-test-submit-button]');
-
-    assert.dom('[data-test-flash-success]').exists();
-    assert.ok(currentURL().includes('/a3/enrollments/'));
-  });
-
-  test('unauthorized user cannot access admin', async function (assert) {
-    // Setup non-admin user
-    await visit('/admin');
-    assert.strictEqual(currentURL(), '/a3'); // Redirected
-  });
-});
+```yaml
+- name: unit + integration   # everything that is not acceptance
+  filter: '!/^acceptance\s\|/i'
+- name: tma (acceptance)     # Acceptance | tma/…  (and "Acceptance | tma: …")
+  filter: '/^acceptance\s\|\stma(\/|:|\s)/i'
+- name: admin (acceptance)   # Acceptance | admin/…, incl. tests/acceptance/admin-test.ts
+  filter: '/^acceptance\s\|\sadmin(\/|:|\s)/i'
+- name: agent (acceptance)   # Acceptance | authenticated/…
+  filter: '/^acceptance\s\|\sauthenticated(\/|:|\s)/i'
+- name: other (acceptance)   # the complement: login, reset, onboarding, client-form, …
+  filter: '/^acceptance\s\|\s(?!(admin|authenticated|tma)(\/|:|\s))/i'
 ```
 
-### Integration Tests (Components)
-```typescript
-import { module, test } from 'qunit';
-import { render, click, fillIn, triggerEvent } from '@ember/test-helpers';
-import { setupRenderingTest } from 'ember-qunit';
-import MyComponent from 'a3/components/my-component';
+So name a module after its route tree (`Acceptance | tma/…`, `| admin/…`, `| authenticated/…`); a name
+like `Acceptance | Admin Foo` silently lands in "other". If a partition is added or rebalanced, the
+exclusions in "other" must stay identical to the prefixes.
 
-module('Integration | Component | my-component', function (hooks) {
-  setupRenderingTest(hooks);
+## Setup wrappers — always import from `a3/tests/helpers`, never `ember-qunit`
 
-  test('it renders with default state', async function (assert) {
-    await render(<template>
-      <MyComponent @title="Test Title" />
-    </template>);
+`tests/helpers/index.ts` wraps ember-qunit:
 
-    assert.dom('[data-test-my-component]').exists();
-    assert.dom('[data-test-title]').hasText('Test Title');
-  });
+- `setupApplicationTest` — registers a no-op `service:user-idle`; after each test
+  `invalidateSession()` and signs out of Firebase Auth.
+- `setupRenderingTest` / `setupTest` — `setupIntl(hooks, 'en-us')` (real English renders, e.g. a required
+  label reads `"Status Required"`) and a Firebase sign-out after each test.
 
-  test('it handles click action', async function (assert) {
-    let clicked = false;
-    const handleClick = () => { clicked = true; };
+## Users and data
 
-    await render(<template>
-      <MyComponent @title="Test" @onClick={{handleClick}} />
-    </template>);
+- **Acceptance sign-in**: `import signIn from 'a3/tests/helpers/sign-in'`; `await signIn(email, password)`
+  signs in against the Auth emulator (answering the MFA challenge from the emulator's verification codes)
+  and authenticates the ember-simple-auth session; it returns the Firebase `User` (`user.uid`).
+  The seeded fixtures the suite uses:
 
-    await click('[data-test-action-button]');
-    assert.true(clicked);
-  });
+  | Account | Role in tests |
+  |---|---|
+  | `cfries@taia.us` / `password` | admin — almost every `admin/*` and `tma/*` module |
+  | `bar@gmail.com` / `foobar` | agent (non-admin) — the `… \| access` modules assert it is turned away (`currentURL() === '/a3'`) |
+  | `foo@gmail.com` / `foobar` | the user for agent-side flows (`authenticated/settings/*`, `authenticated/contracting`, `authenticated-test.ts`) |
+  | `nomfa@gmail.com` / `password` | account without MFA (`login-test.ts`) |
 
-  test('it shows loading state', async function (assert) {
-    await render(<template>
-      <MyComponent @isLoading={{true}} />
-    </template>);
+- **Seed** what a test needs with the Firebase client SDK in `beforeEach` and **delete it in
+  `afterEach`** — emulator writes persist for the whole run and other modules read the same data:
+  `setDoc(doc(db, 'statements', '1').withConverter(converter<Serialized<StatementModel>>()), {...})` with
+  `converter` from `a3/utils/converter`, then `deleteDoc` (copy
+  `tests/acceptance/admin/accounting/statements/statement-test.ts`).
+- **Rendering/unit tests** have no session: set the current user directly —
+  `currentUser['_user'] = store.push<UserModel>({ data: { id, type: 'user', attributes: { permission: { isAdmin: true } } } })`
+  or `signInAs(this.owner, { isAdmin: true })` from `a3/tests/helpers/sign-in-as`.
+- Records: `store.createRecord<CarrierFactModel>('carrier-fact', {})` — pass the model type whenever the test
+  reads fields, or Glint rejects it.
+- `@confirm` actions call `window.confirm`: stub it (`window.confirm = () => true`) and restore it.
 
-    assert.dom('[data-test-loading]').exists();
-    assert.dom('[data-test-content]').doesNotExist();
-  });
+## Selectors and assertions
 
-  test('it shows empty state when no items', async function (assert) {
-    await render(<template>
-      <MyComponent @items={{(array)}} />
-    </template>);
+- Prefer your own `data-test-<name>` (added via `...attributes`; on DS form fields it lands on the `<input>`).
+- DS components carry fixed hooks: `[data-test-heading]`, `[data-test-table]`, `[data-test-placeholder]`,
+  `[data-test-spinner]`, `[data-test-alert]`, `[data-test-badge]`, `[data-test-modal]`, `[data-test-nav-item]`,
+  `[data-test-list-filter]`, … (list in `skills/taia-design-system/reference/component-signatures.md`).
+- Flash messages: in acceptance tests assert `.flash-success` / `.flash-danger` / `.flash-warning`
+  (`app/components/toasts.gts` uses `@messageStylePrefix="flash-"`). Rendering tests have no `<Toasts />`;
+  read `this.owner.lookup('service:flash-messages').queue` (see `tests/integration/components/tma/purl-log-test.gts`).
+- Power selects: `import { selectChoose, selectSearch } from 'ember-power-select/test-support'` —
+  `await selectChoose('[data-test-carrier]', 'Another Carrier')`; for async search
+  `await selectSearch('[data-test-user]', 'Fries, Charles')` then
+  `await selectChoose('[data-test-user]', '.ember-power-select-option', 0)`. Native `FormSelect`: `select()`.
 
-    assert.dom('[data-test-empty-state]').exists();
-    assert.dom('[data-test-empty-state]').hasText('No items found');
-  });
+## Integration tests are `.gts` with closure locals
 
-  test('it yields block content', async function (assert) {
-    await render(<template>
-      <MyComponent @items={{(array "a" "b")}} as |item|>
-        <span data-test-item>{{item}}</span>
-      </MyComponent>
-    </template>);
+No `this.set` / `{{this.x}}` (0 uses). Declare values in the test and reference them in `<template>`; for
+changing state use a local class with `@tracked` fields and `await rerender()`
+(`tests/integration/components/badges/client-address-type-test.gts`). Callbacks are closures, usually
+`() => assert.step('saved')` + `assert.verifySteps([...])`.
 
-    assert.dom('[data-test-item]').exists({ count: 2 });
-  });
-});
-```
+## Abilities: test behaviour, per persona
 
-### Unit Tests
+One test per persona, each pushing the current user and asserting all four `can*` getters
+(`tests/unit/abilities/carrier-fact-test.ts`):
 
-#### Model Tests
-```typescript
-import { module, test } from 'qunit';
-import { setupTest } from 'ember-qunit';
+1. admin **with** the flag (`permission: { isAdmin: true, canUpdateCarrier: true }`)
+2. admin **without** it (`permission: { isAdmin: true }`) — flags only count for admins
+3. non-admin agent (`attributes: { isEnabled: true }`, and `isEnabled: false` for the disabled case)
 
-module('Unit | Model | enrollment', function (hooks) {
-  setupTest(hooks);
+## Other helpers in `tests/helpers/`
 
-  test('it has correct defaults', function (assert) {
-    const store = this.owner.lookup('service:store');
-    const model = store.createRecord('enrollment');
+| Helper | Use |
+|---|---|
+| `sign-in-as.ts` | `signInAs(owner, { isAdmin })` — current user for rendering tests |
+| `echart.ts` | `waitForChart`, `chartItems`, `clickChartItem`, `chartSeriesData`, `chartTexts` for ECharts SVG |
+| `grant-remediation.ts` | `grantRemediation(owner)` — gives the seeded admin `canReadRemediation`; call before `visit` |
+| `as-referring-agent.ts` | `asReferringAgent(owner)` + `setupReferringAgentRollback(hooks)` (TMA referring-agent view) |
+| `stripe-account.ts` | `clearStripeAccount` / `restoreStripeAccount` — always as a pair |
+| `enrollment-logs.ts`, `licenses.ts`, `knowledge-hub.ts` | seed/clear fixtures for those features |
+| `filll-in-csv.ts` (sic), `derequire.ts` | `fillInCSV(rows)` on `[data-test-file]`; drop `required` from an input |
 
-    assert.strictEqual(model.status, undefined);
-    assert.false(model.isActive);
-  });
+## Cloud Functions tests (summary)
 
-  test('isComplete returns true when status is complete', function (assert) {
-    const store = this.owner.lookup('service:store');
-    const model = store.createRecord('enrollment', { status: 'complete' });
+`functions/src/tests/**` — mocha + `node:assert/strict`, compiled by `tsc` and run as `mocha "lib/tests"`
+against the emulators. **A file only runs if `functions/src/tests/index.ts` imports it**
+(`import './firestore/notifications/create-test.js';`). Triggers and callables: `wrap()` from
+`firebase-functions-test`; rules: `rulesEnv()` / `seedUser()` / `as(uid)` from `tests/rules/setup.ts` on
+project `demo-rules`; email: `stubMailgun()` from `tests/utils/mailgun-stub.ts`. Details in
+`reference/functions-tests.md`.
 
-    assert.true(model.isComplete);
-  });
+## Checklist
 
-  test('displayName formats correctly', function (assert) {
-    const store = this.owner.lookup('service:store');
-    const model = store.createRecord('enrollment', {
-      planName: 'Gold Plan',
-      carrier: 'BlueCross',
-    });
-
-    assert.strictEqual(model.displayName, 'Gold Plan - BlueCross');
-  });
-});
-```
-
-#### Ability Tests
-```typescript
-module('Unit | Ability | enrollment', function (hooks) {
-  setupTest(hooks);
-
-  test('admin can create', function (assert) {
-    const ability = this.owner.lookup('ability:enrollment');
-    // Mock current user as admin
-    ability.currentUser = { user: { isAdmin: true } };
-
-    assert.true(ability.canCreate);
-  });
-
-  test('regular user cannot delete', function (assert) {
-    const ability = this.owner.lookup('ability:enrollment');
-    ability.currentUser = { user: { isAdmin: false, isSuper: false } };
-
-    assert.false(ability.canDelete);
-  });
-
-  test('owner can update their own record', function (assert) {
-    const ability = this.owner.lookup('ability:enrollment');
-    ability.currentUser = { user: { id: 'user_123', isAdmin: false } };
-    ability.model = { createdBy: 'user_123' };
-
-    assert.true(ability.canUpdate);
-  });
-});
-```
-
-#### Service Tests
-```typescript
-module('Unit | Service | csv', function (hooks) {
-  setupTest(hooks);
-
-  test('it generates CSV from data', function (assert) {
-    const service = this.owner.lookup('service:csv');
-    const result = service.generate([
-      { name: 'John', email: 'john@test.com' },
-      { name: 'Jane', email: 'jane@test.com' },
-    ]);
-
-    assert.ok(result.includes('name,email'));
-    assert.ok(result.includes('John,john@test.com'));
-  });
-});
-```
-
-#### Utility Tests
-```typescript
-module('Unit | Utility | phone-number', function () {
-  test('it formats US phone numbers', function (assert) {
-    assert.strictEqual(formatPhone('5551234567'), '(555) 123-4567');
-    assert.strictEqual(formatPhone('+15551234567'), '(555) 123-4567');
-  });
-
-  test('it handles empty input', function (assert) {
-    assert.strictEqual(formatPhone(''), '');
-    assert.strictEqual(formatPhone(null), '');
-  });
-});
-```
-
-## qunit-dom Assertions
-
-```typescript
-// Existence
-assert.dom('[data-test-element]').exists();
-assert.dom('[data-test-element]').exists({ count: 3 });
-assert.dom('[data-test-element]').doesNotExist();
-
-// Text content
-assert.dom('[data-test-title]').hasText('Exact text');
-assert.dom('[data-test-body]').containsText('partial');
-assert.dom('[data-test-empty]').hasNoText();
-assert.dom('[data-test-title]').hasText(/regex pattern/);
-
-// Attributes
-assert.dom('[data-test-input]').hasAttribute('disabled');
-assert.dom('[data-test-input]').hasAttribute('type', 'email');
-assert.dom('[data-test-link]').hasAttribute('href', '/a3/clients');
-assert.dom('[data-test-input]').doesNotHaveAttribute('readonly');
-
-// CSS Classes
-assert.dom('[data-test-badge]').hasClass('bg-success');
-assert.dom('[data-test-badge]').doesNotHaveClass('bg-danger');
-assert.dom('[data-test-element]').hasStyle({ display: 'none' });
-
-// Values (inputs)
-assert.dom('[data-test-input]').hasValue('expected value');
-assert.dom('[data-test-select]').hasValue('option-1');
-
-// Visibility
-assert.dom('[data-test-modal]').isVisible();
-assert.dom('[data-test-hidden]').isNotVisible();
-
-// Focus
-assert.dom('[data-test-input]').isFocused();
-assert.dom('[data-test-input]').isNotFocused();
-
-// Checked (checkboxes/radios)
-assert.dom('[data-test-checkbox]').isChecked();
-assert.dom('[data-test-checkbox]').isNotChecked();
-
-// Disabled
-assert.dom('[data-test-button]').isDisabled();
-assert.dom('[data-test-button]').isNotDisabled();
-```
-
-## Test Helpers
-
-### Interaction Helpers
-```typescript
-import {
-  click,
-  doubleClick,
-  fillIn,
-  triggerEvent,
-  triggerKeyEvent,
-  focus,
-  blur,
-  tap,
-  typeIn,
-  select,
-} from '@ember/test-helpers';
-
-await click('[data-test-button]');
-await doubleClick('[data-test-item]');
-await fillIn('[data-test-input]', 'new value');
-await typeIn('[data-test-input]', 'typed text'); // Character by character
-await select('[data-test-select]', 'option-value');
-await triggerEvent('[data-test-file-input]', 'change', { files: [file] });
-await triggerKeyEvent('[data-test-input]', 'keydown', 'Enter');
-await focus('[data-test-input]');
-await blur('[data-test-input]');
-```
-
-### Routing Helpers
-```typescript
-import { visit, currentURL, currentRouteName } from '@ember/test-helpers';
-
-await visit('/a3/clients');
-assert.strictEqual(currentURL(), '/a3/clients');
-assert.strictEqual(currentRouteName(), 'authenticated.clients.index');
-```
-
-### Async Helpers
-```typescript
-import { settled, waitFor, waitUntil } from '@ember/test-helpers';
-
-// Wait for all async operations to complete
-await settled();
-
-// Wait for an element to appear
-await waitFor('[data-test-result]');
-
-// Wait for a condition
-await waitUntil(() => find('[data-test-loaded]') !== null);
-```
-
-### Step Assertions (for callbacks)
-```typescript
-test('it calls actions in order', async function (assert) {
-  assert.expect(3); // Expect exactly 3 assertions
-
-  this.set('onOpen', () => assert.step('opened'));
-  this.set('onSave', () => assert.step('saved'));
-  this.set('onClose', () => assert.step('closed'));
-
-  // ... render and interact ...
-
-  assert.verifySteps(['opened', 'saved', 'closed']);
-});
-```
-
-## Data Test Selectors
-
-A3 uses `data-test-*` attributes for reliable test targeting:
-
-```gts
-// Component
-<template>
-  <div data-test-enrollment-card>
-    <h3 data-test-enrollment-title>{{@enrollment.planName}}</h3>
-    <span data-test-enrollment-status>{{@enrollment.status}}</span>
-    <button data-test-edit-button {{on "click" this.edit}}>Edit</button>
-  </div>
-</template>
-
-// Test
-assert.dom('[data-test-enrollment-card]').exists();
-assert.dom('[data-test-enrollment-title]').hasText('Gold Plan');
-await click('[data-test-edit-button]');
-```
-
-In production builds, `data-test-*` attributes are automatically stripped by `ember-test-selectors`.
-
-## Further Investigation
-
-- **QUnit Docs**: https://qunitjs.com/
-- **ember-qunit**: https://github.com/emberjs/ember-qunit
-- **qunit-dom**: https://github.com/mainmatter/qunit-dom
-- **@ember/test-helpers**: https://github.com/emberjs/ember-test-helpers
-- **Ember Testing Guides**: https://guides.emberjs.com/release/testing/
+- [ ] Imports from `a3/tests/helpers`; integration tests are `.gts`; no `this.set`
+- [ ] Module name matches the route tree / component path (CI partition)
+- [ ] `signIn` with a seeded fixture; seeded docs deleted in `afterEach`; `window.confirm` restored
+- [ ] Every helper used in a `<template>` imported (`array`, `hash`, `fn` from `@ember/helper`)
+- [ ] `createRecord<XModel>` / `store.push<XModel>` typed where fields are read
+- [ ] Ability tests cover admin-with-flag, admin-without-flag, non-admin
+- [ ] New functions test file registered in `functions/src/tests/index.ts`

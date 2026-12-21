@@ -1,513 +1,165 @@
 ---
 name: ember-keyboard-sortable
-description: ember-keyboard (keyboard shortcuts) and ember-sortable (drag-and-drop reordering) reference for A3
-version: 0.1.0
+description: ember-keyboard 9 (onKey helper/modifier, keyDown test helper, A3's local type shims, the real "/", Enter and cmd+Enter shortcuts) and ember-sortable 5 (sortableGroup/sortableItem/sortableHandle modifiers via A3's Reorder component, drag test helper) reference for A3
+version: 0.2.0
 ---
 
-# ember-keyboard and ember-sortable Reference
+# ember-keyboard and ember-sortable in A3
 
-Two Ember addons used across A3 for keyboard interaction and drag-and-drop reordering.
+Both addons are used in only a handful of places. Copy the existing call sites rather than reaching for the full addon API.
+
+| Addon | Version | Where A3 uses it |
+|---|---|---|
+| `ember-keyboard` | 9.0 | `app/components/global-search-input.gts`, `app/components/list-toolbar.gts`, `app/components/recent-records.gts` |
+| `ember-sortable` | 5.3 | `app/components/reorder.gts` only. Everything else reuses `Reorder` |
 
 ---
 
-## Part 1: ember-keyboard
+## ember-keyboard
 
-Declarative keyboard shortcut handling for Ember components.
+### Imports and types
 
-### Installation
+ember-keyboard 9 ships **no TypeScript declarations**. A3 adds its own shims in `types/ember-keyboard/`, and they cover only:
 
-```bash
-pnpm add ember-keyboard
+| Import | Shim | Use |
+|---|---|---|
+| `import onKey from 'ember-keyboard/helpers/on-key';` | `types/ember-keyboard/helpers/on-key.d.ts` | Global shortcut, renders nothing |
+| `import onKeyModifier from 'ember-keyboard/modifiers/on-key';` | `types/ember-keyboard/modifiers/on-key.d.ts` | Shortcut bound to an element |
+| `import { keyDown } from 'ember-keyboard/test-support/test-helpers';` | `types/ember-keyboard/test-support/test-helpers.d.ts` | Tests (`keyDown`, `keyUp`, `keyPress`) |
+
+A3 imports the modifier as `onKeyModifier` so it doesn't clash with the helper. The `@keyResponder`/`@onKey` class decorators and the `if-key` helper exist in the addon, but A3 doesn't use them and has no types for them. To use one, first add a shim under `types/ember-keyboard/`. Note that an `@onKey` method on a class that lacks `@keyResponder` never fires.
+
+### Helper: global shortcut
+
+The helper registers with the `keyboard` service while it is rendered and unregisters when it is torn down. From `app/components/global-search-input.gts`:
+
+```gts
+import onKey from 'ember-keyboard/helpers/on-key';
+
+const focus = (event: KeyboardEvent) => {
+  const { target } = event;
+  if (!(target instanceof HTMLElement)) {
+    throw new Error();
+  }
+  if (target.tagName !== 'BODY') {
+    return; // don't steal "/" while the user is typing in a field
+  }
+  event.preventDefault();
+  document.getElementById('globalSearch')?.focus();
+};
+
+// in the component's <template>:
+{{onKey "/" focus}}
 ```
 
-### Basic Usage with Decorators
+Named args (from the addon source): `event` (default `'keydown'`), `activated` (default `true`), `priority` (default `0`).
 
-```typescript
-import Component from '@glimmer/component';
-import { onKey } from 'ember-keyboard';
+### Modifier: shortcut on an element
 
-export default class MyComponent extends Component {
-  // Single key
-  @onKey('Escape')
-  handleEscape() {
-    this.close();
-  }
+On an `input`, `select`, or `textarea`, the modifier fires **only while that element is focused** (`onlyWhenFocused` defaults to `true` for those tags). If you omit the callback, it clicks the element. From `app/components/list-toolbar.gts`:
 
-  // Key combo
-  @onKey('ctrl+s')
-  handleSave(event: KeyboardEvent) {
-    event.preventDefault(); // Prevent browser save dialog
-    this.save();
-  }
+```gts
+import { fn } from '@ember/helper';
+import { on } from '@ember/modifier';
+import onKeyModifier from 'ember-keyboard/modifiers/on-key';
 
-  // Modifier keys: ctrl, alt, shift, meta (cmd on Mac)
-  @onKey('ctrl+shift+n')
-  handleNewItem() {
-    this.createItem();
-  }
-
-  // Arrow keys
-  @onKey('ArrowDown')
-  handleDown() {
-    this.selectNext();
-  }
-
-  @onKey('ArrowUp')
-  handleUp() {
-    this.selectPrevious();
-  }
-
-  // Enter and Space
-  @onKey('Enter')
-  handleEnter() {
-    this.confirm();
-  }
-}
+// inside <template>, on the SearchInput (which spreads ...attributes onto its <input>):
+{{onKeyModifier "Enter" (fn @onSearch this.searchQuery)}}
+{{on "focusout" (fn @onSearch this.searchQuery)}}
 ```
 
-### Key Names
+Named args in the shim: `activated`, `event`, `priority`, `onlyWhenFocused`.
 
-Use standard `KeyboardEvent.key` values:
+### Key combos
 
-| Key            | Name           |
-|----------------|----------------|
-| Escape         | `Escape`       |
-| Enter          | `Enter`        |
-| Space          | ` ` (space)    |
-| Tab            | `Tab`          |
-| Backspace      | `Backspace`    |
-| Delete         | `Delete`       |
-| Arrow keys     | `ArrowUp`, `ArrowDown`, `ArrowLeft`, `ArrowRight` |
-| Letters        | `a` through `z` (lowercase) |
-| Numbers        | `0` through `9` |
-| Function keys  | `F1` through `F12` |
+Use `KeyboardEvent.key` names joined with `+`: `"Enter"`, `"/"`, `"Escape"`, `"shift+KeyA"`. `cmd` resolves to `meta` on macOS and `ctrl` elsewhere (`dist/utils/get-cmd-key.js`), so `"cmd+Enter"` works on both.
 
-### Event Types
+### Shortcuts that exist in A3
 
-```typescript
-// keydown (default)
-@onKey('Enter', { event: 'keydown' })
-handleEnterDown() {}
+| Combo | File | Effect |
+|---|---|---|
+| `/` | `app/components/global-search-input.gts` | Focuses `#globalSearch` when nothing else has focus |
+| `Enter` | `app/components/global-search-input.gts` | Runs `@onSearch` from the global search input |
+| `Enter` | `app/components/list-toolbar.gts` | Runs `@onSearch` with the list's query |
+| `cmd+Enter` | `app/components/recent-records.gts` | Toggles the `hideRecentRecords` local-storage flag, which shows or hides the Recent Records panel |
 
-// keyup
-@onKey('Enter', { event: 'keyup' })
-handleEnterUp() {}
+`list-toolbar.gts` also has a commented-out `{{! onKey "n"}}` on its Create button. It is not active.
 
-// keypress (deprecated, avoid)
-@onKey('Enter', { event: 'keypress' })
-handleEnterPress() {}
+Before you add a global shortcut, check this table for collisions. Keep the `tagName !== 'BODY'` guard for printable keys so the shortcut doesn't fire while the user is typing.
+
+### Testing
+
+```ts
+import { keyDown } from 'ember-keyboard/test-support/test-helpers';
+
+await fillIn('[data-test-search-input]', 'query');
+await keyDown('Enter');
 ```
 
-### Priority
+Real examples:
+- `tests/integration/components/global-search-input-test.gts`
+- `tests/integration/components/recent-records-test.gts`: `keyDown('cmd+Enter')` toggles the panel, asserted with `assert.dom('[data-test-recent-records]')`.
+- `tests/acceptance/admin-test.ts`: Enter in the global search navigates to `/admin/search?query=test`.
 
-When multiple components listen for the same key, priority determines which fires first. Higher priority fires first.
+---
 
-```typescript
-// Default priority is 0
-@onKey('Escape', { priority: 10 })
-handleEscapeHighPriority() {
-  // This fires before a handler with priority 0
-  this.closeModal();
-}
+## ember-sortable
 
-// A modal might use high priority to capture Escape before the background
-@onKey('Escape', { priority: 100 })
-handleModalEscape() {
-  this.dismissModal();
-}
+### Modifiers only
+
+ember-sortable 5 has **no components**. There is no `<SortableGroup>` or `<SortableItem>`. It exports three modifiers, imported by path:
+
+```ts
+import sortableGroup from 'ember-sortable/modifiers/sortable-group';
+import sortableHandle from 'ember-sortable/modifiers/sortable-handle';
+import sortableItem from 'ember-sortable/modifiers/sortable-item';
 ```
 
-### Activated / Deactivated
+| Modifier | Key named args (from `declarations/modifiers/*.d.ts`) |
+|---|---|
+| `sortableGroup` | `onChange: (items: T[], dragged: T \| undefined) => void` (required), `groupName`, `direction` (`'x' \| 'y' \| 'grid'`), `disabled`, `a11yItemName`, `a11yAnnouncementConfig`, `handleVisualClass` |
+| `sortableItem` | `model: T` (required), `groupName`, `disabled`, `isDraggingDisabled`, `handle`, `distance`, `spacing`, `onDragStart`, `onDragStop` |
+| `sortableHandle` | none. Sets `data-sortable-handle`, `tabindex="0"`, `role="button"` |
 
-Components only receive keyboard events when they are "activated." By default, components are activated when inserted into the DOM.
+### Use `Reorder`, don't wire the modifiers again
 
-```typescript
-import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { onKey } from 'ember-keyboard';
+`app/components/reorder.gts` is the only file that applies the modifiers. It is generic over `T` and yields each item and its index:
 
-export default class SearchPanel extends Component {
-  // Control activation explicitly
-  @tracked keyboardActivated = true;
-
-  @onKey('Enter')
-  handleSearch() {
-    if (!this.keyboardActivated) return;
-    this.performSearch();
-  }
-
-  deactivateKeyboard() {
-    this.keyboardActivated = false;
-  }
-}
-```
-
-### Using the `on-key` Modifier in Templates
-
-```handlebars
-{{! Attach keyboard handler directly in template }}
+```gts
 <div
-  {{on-key 'Escape' this.close}}
-  {{on-key 'ctrl+Enter' this.submit}}
-  tabindex="0"
+  class="tw:flex tw:flex-col"
+  {{sortableGroup groupName=this.id onChange=@onChange}}
+  ...attributes
 >
-  Content here
+  {{#each @value as |item index|}}
+    <div class="tw:flex tw:items-center tw:gap-2 tw:mb-2!" {{sortableItem groupName=this.id model=item}}>
+      <div {{sortableHandle}}>…number, or grip icon on hover…</div>
+      <div class="tw:grow tw:min-w-0">{{yield item index}}</div>
+      <Button @label={{t "buttons.delete"}} @icon={{faTrash}} @isIconOnly={{true}} @color="danger" {{on "click" (fn @onDelete item)}} />
+    </div>
+  {{/each}}
 </div>
 ```
 
-### Using the `keyboard` Service
+`Reorder` args: `@value: T[]`, `@onChange: (value: T[]) => void`, `@onDelete: (value: T) => void`. `groupName` comes from `guidFor(this)`, so two lists on one page don't interfere.
 
-For programmatic keyboard management:
+Callers:
 
-```typescript
-import Service, { inject as service } from '@ember/service';
-import type { KeyboardService } from 'ember-keyboard';
+| Caller | What it reorders |
+|---|---|
+| `app/components/form/reorder.gts` (`FormReorder`) | A `string[]` attribute with add/edit/delete. Used in `editors/affiliation.gts`, `editors/contract.gts`, and `editors/enrollment.gts` as `@onChange={{fn (mut @model.someArray)}}` |
+| `app/components/multi-editors/enrollment-split.gts` | Enrollment split records |
+| `app/templates/admin/marketing/knowledge-hub.gts` | Categories and videos, persisted through `planReorder` from `app/utils/ordering.ts` |
 
-export default class ShortcutService extends Service {
-  @service declare keyboard: KeyboardService;
+To persist an order to Firestore, copy `knowledge-hub.gts`. Its `onChange` handler is an `@action` decorated with `@notify(tKey('models.<model>.actions.save.success'), tKey('…save.error'), { skipSuccess: true })`. It builds a plan with `planReorder(...)` and saves each changed record's `order` field. `app/utils/ordering.ts` uses sparse `order` values (`ORDER_STEP` apart) and sorts client-side with `byOrder`. Don't `orderBy('order')` in Firestore: combined with a filter it needs a composite index, and it silently drops documents that lack the field.
 
-  registerGlobalShortcuts() {
-    // Use the service for app-wide shortcuts
-    this.keyboard.listenFor('ctrl+k', this, this.openCommandPalette);
-  }
+### Testing
 
-  openCommandPalette() {
-    // Show command palette UI
-  }
+```ts
+import { drag } from 'ember-sortable/test-support';
 
-  willDestroy() {
-    this.keyboard.stopListeningFor('ctrl+k', this);
-  }
-}
+await drag('mouse', '[data-sortable-handle]', () => ({ dx: 0, dy: 30 }));
+assert.dom().includesText('1 B 2 A 3 C');
 ```
 
-### Common Patterns in A3
-
-```typescript
-// Navigation shortcuts
-@onKey('ctrl+1') goToDashboard() { this.router.transitionTo('dashboard'); }
-@onKey('ctrl+2') goToEnrollments() { this.router.transitionTo('enrollments'); }
-
-// Form shortcuts
-@onKey('ctrl+Enter') submitForm() { this.submit(); }
-@onKey('Escape') cancelForm() { this.cancel(); }
-
-// List navigation
-@onKey('j') nextItem() { this.selectedIndex++; }
-@onKey('k') previousItem() { this.selectedIndex--; }
-```
-
----
-
-## Part 2: ember-sortable
-
-Drag-and-drop reordering for lists. Uses HTML5 Drag and Drop or pointer events.
-
-### Installation
-
-```bash
-pnpm add ember-sortable
-```
-
-### Basic Usage
-
-```handlebars
-<SortableGroup
-  @onChange={{this.reorderItems}}
-  @direction="y"
-  @model={{this.items}}
-  as |group|
->
-  {{#each this.items as |item|}}
-    <group.item @model={{item}}>
-      <div class="sortable-item">
-        {{item.name}}
-      </div>
-    </group.item>
-  {{/each}}
-</SortableGroup>
-```
-
-### SortableGroup Component
-
-The container that holds sortable items.
-
-```handlebars
-<SortableGroup
-  @model={{this.items}}           {{! The array being reordered }}
-  @onChange={{this.reorderItems}}  {{! Called when order changes }}
-  @direction="y"                  {{! 'y' (vertical) or 'x' (horizontal) }}
-  @groupName="my-list"            {{! For restricting drag between groups }}
-  @disabled={{this.isLocked}}     {{! Disable sorting }}
-  as |group|
->
-  {{! items go here }}
-</SortableGroup>
-```
-
-### SortableItem Component
-
-Each draggable item within a group.
-
-```handlebars
-<group.item
-  @model={{item}}                  {{! The model this item represents }}
-  @disabled={{item.isLocked}}      {{! Disable dragging this specific item }}
-  @onDragStart={{this.onDragStart}} {{! Callback when drag starts }}
-  @onDragStop={{this.onDragStop}}   {{! Callback when drag ends }}
->
-  <div class="list-item {{if group.item.isDragging 'is-dragging'}}">
-    {{item.name}}
-  </div>
-</group.item>
-```
-
-### SortableHandle Component
-
-Restrict dragging to a specific handle element instead of the entire item.
-
-```handlebars
-<group.item @model={{item}}>
-  <div class="list-item">
-    <group.item.handle>
-      <span class="drag-handle">&#9776;</span> {{! hamburger icon }}
-    </group.item.handle>
-    <span>{{item.name}}</span>
-  </div>
-</group.item>
-```
-
-### The onChange Callback
-
-The `onChange` callback receives the reordered array of models:
-
-```typescript
-import { action } from '@ember/object';
-import { tracked } from '@glimmer/tracking';
-
-export default class MyListComponent extends Component {
-  @tracked items = [
-    { id: '1', name: 'First', order: 0 },
-    { id: '2', name: 'Second', order: 1 },
-    { id: '3', name: 'Third', order: 2 },
-  ];
-
-  @action
-  reorderItems(sortedItems: typeof this.items) {
-    // sortedItems is the new order
-    this.items = sortedItems;
-  }
-}
-```
-
-### Horizontal Sorting
-
-```handlebars
-<SortableGroup
-  @onChange={{this.reorder}}
-  @direction="x"
-  @model={{this.columns}}
-  as |group|
->
-  {{#each this.columns as |column|}}
-    <group.item @model={{column}}>
-      <div class="column-item">{{column.title}}</div>
-    </group.item>
-  {{/each}}
-</SortableGroup>
-```
-
-### Visual Feedback (CSS)
-
-```css
-/* Default state */
-.sortable-item {
-  padding: 12px 16px;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
-  background: white;
-  cursor: grab;
-  transition: box-shadow 0.2s, transform 0.2s;
-  user-select: none;
-}
-
-/* While being dragged */
-.sortable-item.is-dragging {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  transform: scale(1.02);
-  opacity: 0.9;
-  z-index: 100;
-  cursor: grabbing;
-}
-
-/* Drop target indicator */
-.sortable-item.is-dropping {
-  transition: all 0.2s ease;
-}
-
-/* Handle styling */
-.drag-handle {
-  cursor: grab;
-  color: #999;
-  padding: 4px 8px;
-  margin-right: 8px;
-}
-
-.drag-handle:active {
-  cursor: grabbing;
-}
-
-/* Disabled state */
-.sortable-item.is-disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-```
-
-### Accessibility
-
-ember-sortable has built-in keyboard support:
-
-- **Space/Enter** on a focused item picks it up
-- **Arrow keys** move the picked-up item
-- **Space/Enter** drops the item
-- **Escape** cancels the move
-
-Ensure items are focusable:
-
-```handlebars
-<group.item @model={{item}}>
-  <div
-    class="sortable-item"
-    tabindex="0"
-    role="listitem"
-    aria-label="{{item.name}}, position {{item.order}} of {{this.items.length}}"
-    aria-roledescription="sortable item"
-  >
-    {{item.name}}
-  </div>
-</group.item>
-```
-
-Add screen reader announcements:
-
-```handlebars
-<SortableGroup
-  @onChange={{this.reorder}}
-  @direction="y"
-  @model={{this.items}}
-  @a11yAnnouncementConfig={{hash
-    lift="Picked up {{item.name}}"
-    move="{{item.name}} moved to position {{position}}"
-    drop="{{item.name}} dropped at position {{position}}"
-    cancel="Reorder cancelled"
-  }}
-  as |group|
->
-```
-
-### Persisting Order to Firestore
-
-After reordering, persist the new order to Firestore:
-
-```typescript
-import { action } from '@ember/object';
-import { inject as service } from '@ember/service';
-import { writeBatch, doc } from 'firebase/firestore';
-
-export default class SortableListComponent extends Component {
-  @service declare firestore: FirestoreService;
-
-  @action
-  async reorderItems(sortedItems: Item[]) {
-    // Update local state immediately for responsiveness
-    this.items = sortedItems;
-
-    // Batch update order field in Firestore
-    const batch = writeBatch(this.firestore.db);
-
-    sortedItems.forEach((item, index) => {
-      const ref = doc(this.firestore.db, 'items', item.id);
-      batch.update(ref, { order: index });
-    });
-
-    try {
-      await batch.commit();
-    } catch (error) {
-      // Revert on failure
-      console.error('Failed to persist order:', error);
-      this.loadItems(); // Reload from Firestore
-    }
-  }
-}
-```
-
-### Drag Between Groups
-
-```handlebars
-<div class="kanban-board">
-  <SortableGroup
-    @onChange={{fn this.moveToColumn "todo"}}
-    @direction="y"
-    @groupName="kanban"
-    @model={{this.todoItems}}
-    as |group|
-  >
-    {{#each this.todoItems as |item|}}
-      <group.item @model={{item}}>{{item.title}}</group.item>
-    {{/each}}
-  </SortableGroup>
-
-  <SortableGroup
-    @onChange={{fn this.moveToColumn "done"}}
-    @direction="y"
-    @groupName="kanban"
-    @model={{this.doneItems}}
-    as |group|
-  >
-    {{#each this.doneItems as |item|}}
-      <group.item @model={{item}}>{{item.title}}</group.item>
-    {{/each}}
-  </SortableGroup>
-</div>
-```
-
-## Combined Pattern: Keyboard + Sortable
-
-A3 uses both addons together for power-user list management:
-
-```typescript
-import { onKey } from 'ember-keyboard';
-
-export default class TaskList extends Component {
-  @tracked selectedIndex = 0;
-
-  @onKey('ArrowDown') selectNext() {
-    this.selectedIndex = Math.min(this.selectedIndex + 1, this.items.length - 1);
-  }
-
-  @onKey('ArrowUp') selectPrevious() {
-    this.selectedIndex = Math.max(this.selectedIndex - 1, 0);
-  }
-
-  @onKey('alt+ArrowUp') moveUp() {
-    if (this.selectedIndex <= 0) return;
-    const items = [...this.items];
-    [items[this.selectedIndex - 1], items[this.selectedIndex]] =
-      [items[this.selectedIndex], items[this.selectedIndex - 1]];
-    this.items = items;
-    this.selectedIndex--;
-    this.persistOrder(items);
-  }
-
-  @onKey('alt+ArrowDown') moveDown() {
-    if (this.selectedIndex >= this.items.length - 1) return;
-    const items = [...this.items];
-    [items[this.selectedIndex], items[this.selectedIndex + 1]] =
-      [items[this.selectedIndex + 1], items[this.selectedIndex]];
-    this.items = items;
-    this.selectedIndex++;
-    this.persistOrder(items);
-  }
-}
-```
+See `tests/integration/components/reorder-test.gts`. `ember-sortable/test-support` also exports `reorder(mode, itemSelector, ...resultSelectors)` and the keyboard helpers (`isEnterKey`, `ARROW_KEY_CODES`, …).

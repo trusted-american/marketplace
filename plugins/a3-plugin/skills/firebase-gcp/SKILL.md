@@ -1,145 +1,132 @@
 ---
 name: firebase-gcp
-description: Deep Firebase and Google Cloud Platform reference — Firestore Admin SDK (every method, query operator, aggregation, timestamp, FieldValue), Authentication Admin (full user management, token operations, custom claims), Cloud Storage Admin (bucket operations, signed URLs, metadata), Realtime Database, Security Rules, indexes, backup/export, and GCP service configuration
-version: 0.2.0
+description: Firebase and Google Cloud reference for A3 — firebase-admin 13 Firestore (A3's ~90 flat camelCase collections, models + converter, queries, batches, transactions, indexes), Admin Auth (no custom claims — authz is users/{uid}.permission; blocking functions; admin-only registration; impersonation tokens), Cloud Storage paths and rules, Realtime Database presence, FCM, emulator ports/projects, rules unit tests on demo-rules, and the scheduled Firestore backup
+version: 0.3.0
 ---
-
 
 # Firebase & GCP Reference
 
-firebase-admin is imported in 117 backend files and is the backbone of A3's entire server-side architecture. This skill covers every Admin SDK method, pattern, and GCP service used across the codebase.
+`firebase-admin` 13 (modular imports: `firebase-admin/app`, `/firestore`, `/auth`,
+`/storage`, `/messaging`) is imported by ~140 non-test files in `functions/src`. This skill
+covers how A3 uses Firebase itself; Cloud Functions triggers, options, and the deploy flow
+live in the `cloud-functions` skill; rule syntax and helpers live in `firestore-rules`.
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is an **index**. Detail lives in `reference/` — read only the file your task
+needs, then stop.
 
 | File | Covers |
 |------|--------|
-| `reference/02-cloud-firestore-admin-sdk.md` | Cloud Firestore (Admin SDK) |
-| `reference/03-firebase-authentication-admin-sdk.md` | Firebase Authentication (Admin SDK) |
-| `reference/04-cloud-storage-admin-sdk.md` | Cloud Storage (Admin SDK) |
-| `reference/06-security-rules-testing.md` | Security Rules Testing |
+| `reference/02-cloud-firestore-admin-sdk.md` | A3 collection list, backend models + `converter`, query/write/transaction cheat sheet, indexes, backup |
+| `reference/03-firebase-authentication-admin-sdk.md` | A3 auth model (permission doc, no custom claims), blocking functions, register/impersonate callables, frontend auth flow, MFA |
+| `reference/04-cloud-storage-admin-sdk.md` | Storage path convention, `storage.rules`, frontend `uploadFile`, path vs download-URL storage, backend bucket ops |
+| `reference/06-security-rules-testing.md` | The real rules test harness (`functions/src/tests/rules/setup.ts`, project `demo-rules`) |
 
-## Firebase Project Structure
+## A3 Firebase at a glance
 
-A3 uses the following Firebase services:
-- **Cloud Firestore** — Primary NoSQL document database (the core of all data)
-- **Firebase Authentication** — User auth with MFA, custom claims, blocking functions
-- **Cloud Storage** — File/document storage with signed URLs
-- **Realtime Database** — Status/presence tracking, ephemeral state
-- **Cloud Functions** — Serverless backend (see cloud-functions skill)
-- **Firebase Emulator Suite** — Local development and testing
+| Thing | A3 reality | Where |
+|---|---|---|
+| Project | Single project `taia-brokers-prod` (no staging project) | `.firebaserc` |
+| Firestore | ~90 flat, camelCase top-level collections; relations stored as `DocumentReference` | `firestore.rules`, `functions/src/models/*.ts` |
+| Indexes | ~500 composite indexes, all `COLLECTION` scope (no collection-group queries anywhere) | `firestore.indexes.json` |
+| Auth | Email/password + optional SMS second factor; self sign-up blocked; no custom claims | `functions/src/auth/*`, `app/services/session.ts` |
+| Authz | `users/{uid}.permission.*` booleans (`isAdmin`, `isSuper`, `can…`) read by rules, callables and `createHttpApp` | `functions/src/models/permission.ts` |
+| Storage | Objects under `<collection>/<docId>/…`, default bucket | `storage.rules`, `app/models/file.ts` |
+| Realtime Database | Presence only (`/status/{uid}`), mirrored into Firestore `status` | `database.rules.json`, `functions/src/database/status/write.ts` |
+| FCM | Desktop push from the `notifications` create trigger | `functions/src/firestore/notifications/create.ts` |
+| Scheduler | Six `onSchedule` jobs in `functions/src/pubsub/` (America/Los_Angeles) | see `cloud-functions` skill |
+| Backups | Daily Firestore export, 19:00 America/Los_Angeles, all collections | `functions/src/pubsub/backup-firestore.ts`, `functions/FIRESTORE_BACKUP.md` |
+| Config | `process.env.*` from `functions/.env*` — names only; see `cloud-functions` ref 04 | `functions/.env`, `.env.default`, `.env.local` |
 
----
-## Realtime Database
+Firebase is initialized once, with no arguments, at the top of `functions/src/index.ts`
+(`initializeApp()`), then each module calls `getFirestore()` / `getAuth()` / `getStorage()`
+where it needs them.
 
-A3 uses Realtime Database primarily for status/presence tracking, which requires persistent connections that Firestore does not natively support.
+## Backend conventions (summary)
 
-```typescript
-import { getDatabase } from 'firebase-admin/database';
+- **Typed reads/writes**: every collection has a model class in `functions/src/models/` and
+  is accessed through `converter(Model)` from `functions/src/utils/converter.ts`:
+  ```typescript
+  import { getFirestore } from 'firebase-admin/firestore';
+  import UserModel from '../../models/user.js';
+  import converter from '../../utils/converter.js';
 
-const rtdb = getDatabase();
+  const doc = await getFirestore()
+    .collection('users')
+    .withConverter(converter(UserModel))
+    .doc(uid)
+    .get();
+  const user = doc.data(); // UserModel (with `id`) | undefined
+  ```
+- **Base fields**: `BaseModel` (`models/base.ts`) carries `createdAt`, `createdBy`,
+  `modifiedAt`, `modifiedBy`; the rules' `baseCreate()`/`baseUpdate()` enforce them on
+  client writes. Server writes use `FieldValue.serverTimestamp()`.
+- **Audit trail**: the `events` collection (`models/event.ts`), written by the `createEvent`
+  exports of the update triggers. There is no `activities` collection.
+- **Notifications**: `createNotification` / `createMultipleNotifications` /
+  `createMessage` in `functions/src/utils/notifications.ts`.
+- **ESM**: Node 22, `"type": "module"`, NodeNext — relative imports end in `.js`.
 
-// Set data
-await rtdb.ref(`status/${userId}`).set({
-  state: 'online',
-  lastSeen: Date.now(),
-});
+## Emulators
 
-// Update specific fields
-await rtdb.ref(`status/${userId}`).update({
-  state: 'away',
-  lastSeen: Date.now(),
-});
+From `firebase.json` (`singleProjectMode: true`):
 
-// Read data
-const snapshot = await rtdb.ref(`status/${userId}`).get();
-if (snapshot.exists()) {
-  const data = snapshot.val();
-}
+| Emulator | Port |
+|---|---|
+| Functions | **5002** |
+| Firestore | 8080 |
+| Auth | 9099 |
+| Realtime Database | 9000 |
+| Pub/Sub | 8085 |
+| Storage | 9199 |
+| UI | enabled (default port) |
 
-// Delete
-await rtdb.ref(`status/${userId}`).remove();
+- Emulator project id is **`demo-project`** (`pnpm start`, `test:app`, `test:functions` all
+  pass `--project demo-project --import=./emulator-data`). Rules unit tests use their own
+  project id, **`demo-rules`**.
+- Frontend: `config/environment.js` → `ENV['ember-cloud-firestore-adapter']` holds the
+  Firebase config and per-service emulator `{ hostname, port }` (functions 5002); the
+  `development` and `test` environments (`setConfig()`) switch `projectId` to
+  `demo-project`, and `production` sets every emulator to `null`. RTDB is connected separately in
+  `app/services/current-user.ts` (`connectDatabaseEmulator(getDatabase(), 'localhost', 9000)`).
+- Callable/HTTP base URL in dev: `http://localhost:5002/demo-project/us-central1/<export>`
+  (see `app/adapters/firebase.ts`).
+- Functions tests set `FIRESTORE_EMULATOR_HOST` / `FIREBASE_AUTH_EMULATOR_HOST` and call
+  `initializeApp({ projectId: 'demo-project' })` in `functions/src/tests/index.ts`.
+- Plugin policy: agents never start emulators or run tests locally — CI runs
+  `pnpm test:app` / `pnpm test:functions` under `firebase emulators:exec`.
 
-// Listen for changes
-rtdb.ref('status').on('child_changed', (snapshot) => {
-  console.log(`${snapshot.key} is now ${snapshot.val().state}`);
-});
+## Realtime Database presence
 
-// Server timestamp
-await rtdb.ref(`status/${userId}/lastSeen`).set(
-  rtdb.ServerValue.TIMESTAMP
-);
-```
+The only RTDB use in A3:
 
----
-## Environment Configuration
+1. `app/services/current-user.ts` (`setupPresence`) listens to `.info/connected`, registers
+   `onDisconnect(ref(db, '/status/<uid>')).set({ state: 'offline', updatedAt: serverTimestamp() })`,
+   then sets `{ state: 'online', … }`.
+2. `database.rules.json` allows writes (no reads) under `status/$status`.
+3. `functions/src/database/status/write.ts` — `onValueWritten('/status/{uid}')` (export
+   `database_status_write.onUserStatusChanged`) re-reads the node, drops stale events, and
+   copies the value into Firestore `status/{uid}` (admin-only in `firestore.rules`).
 
-### Firebase Config (Frontend)
+Don't add new RTDB paths for app data; use Firestore.
 
-Located in `app/config/environment.js`:
-```javascript
-firebase: {
-  apiKey: '...',
-  authDomain: '...',
-  projectId: '...',
-  storageBucket: '...',
-  messagingSenderId: '...',
-  appId: '...',
-}
-```
+## Backup
 
-### Firebase Config (Backend)
+`functions/src/pubsub/backup-firestore.ts` (`pubsub_backup_firestore.backupFirestore`):
+`onSchedule({ schedule: 'every day 19:00', timeZone: 'America/Los_Angeles', retryCount: 2 })`,
+calls `new v1.FirestoreAdminClient().exportDocuments({ name, outputUriPrefix, collectionIds: [] })`
+(empty list = every collection) into `gs://backup-taia-brokers-prod/cloud-firestore/YYYY-MM-DD`.
+It starts the export and returns; it doesn't wait. Operations notes and the restore
+procedure are in `functions/FIRESTORE_BACKUP.md` (its code excerpt is slightly older than
+the `.ts` file — the `.ts` file wins).
 
-Cloud Functions have automatic access to Firebase services via Admin SDK. Environment-specific config via environment variables or Google Secret Manager.
+## Further reading
 
-### Emulator Configuration
-
-In `firebase.json`:
-```json
-{
-  "emulators": {
-    "auth": { "port": 9099 },
-    "firestore": { "port": 8080 },
-    "functions": { "port": 5001 },
-    "storage": { "port": 9199 },
-    "pubsub": { "port": 8085 },
-    "database": { "port": 9000 },
-    "ui": { "enabled": true, "port": 4000 }
-  }
-}
-```
-
-### Connecting to Emulators
-
-```typescript
-// Frontend
-import { connectFirestoreEmulator } from 'firebase/firestore';
-import { connectAuthEmulator } from 'firebase/auth';
-import { connectStorageEmulator } from 'firebase/storage';
-
-if (environment === 'development') {
-  connectFirestoreEmulator(db, 'localhost', 8080);
-  connectAuthEmulator(auth, 'http://localhost:9099');
-  connectStorageEmulator(storage, 'localhost', 9199);
-}
-
-// Backend (auto-detected when running via firebase emulators:exec)
-// Set FIRESTORE_EMULATOR_HOST=localhost:8080
-// Set FIREBASE_AUTH_EMULATOR_HOST=localhost:9099
-// Set FIREBASE_STORAGE_EMULATOR_HOST=localhost:9199
-```
-
----
-## Further Investigation
-
-- **Firestore Docs**: https://firebase.google.com/docs/firestore
-- **Firebase Auth Admin**: https://firebase.google.com/docs/auth/admin
-- **Cloud Storage Admin**: https://firebase.google.com/docs/storage/admin/start
-- **Admin SDK Reference**: https://firebase.google.com/docs/reference/admin/node
-- **Security Rules**: https://firebase.google.com/docs/firestore/security/get-started
-- **Emulator Suite**: https://firebase.google.com/docs/emulator-suite
-- **Firestore Backup**: https://firebase.google.com/docs/firestore/manage-data/export-import
-- **Firestore Indexes**: https://firebase.google.com/docs/firestore/query-data/indexing
+- Admin SDK reference: https://firebase.google.com/docs/reference/admin/node
+- Firestore: https://firebase.google.com/docs/firestore
+- Auth Admin: https://firebase.google.com/docs/auth/admin
+- Blocking functions: https://firebase.google.com/docs/auth/extend-with-blocking-functions
+- Storage Admin: https://firebase.google.com/docs/storage/admin/start
+- Emulator Suite: https://firebase.google.com/docs/emulator-suite
+- Export/import: https://firebase.google.com/docs/firestore/manage-data/export-import

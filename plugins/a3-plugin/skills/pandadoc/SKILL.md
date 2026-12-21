@@ -1,172 +1,84 @@
 ---
 name: pandadoc
-description: PandaDoc document automation reference — 5 backend files. Document creation from templates, e-signatures, form submissions, and webhook notifications
-version: 0.1.0
+description: PandaDoc in A3 — embedded PandaDoc forms (W-9, code of conduct, TMA agent agreement…) in the EditorsPandadocForm iframe with metadata.user, pandadoc-node-client 6 wrapped by functions/src/utils/pandadoc.ts, admin pandadocDocuments/Forms/Templates createHttpApp endpoints loaded as pandadoc/* Ember models, and the https_pandadoc_notify webhook that turns document.completed into a "Completed W-9" admin notification
+version: 0.2.0
 ---
 
+# PandaDoc in A3
 
-# PandaDoc Document Automation Reference
+Agents sign PandaDoc **forms** embedded in A3; admins browse the resulting **documents**,
+forms and templates. There is no deal/CRM sync and no template-settings sync.
 
-A3 integrates PandaDoc for automated document creation, e-signature collection, form submissions, and lifecycle tracking. This skill covers the 5 backend files, the full document lifecycle, template token population, recipient management, and webhook notification handling.
+| File | Role |
+|------|------|
+| `functions/src/utils/pandadoc.ts` | `createConfiguration({ authMethods: { apiKey: \`API-Key ${process.env.PANDADOC_API_KEY!}\` } })` from `pandadoc-node-client` — pass it to `new DocumentsApi(pandadoc)`, `FormsApi`, `TemplatesApi` |
+| `functions/src/https/pandadoc/documents.ts` | `pandadocDocuments`: `POST /` (admin; create from template, `tags = [user]`), `GET /` (admin or `?user=<self>`; `listDocuments` filtered by `metadata_user`, `form`, `status`), `GET /:id` (admin), `GET /:id/download` (admin; PDF bytes + `Content-Disposition`) |
+| `functions/src/https/pandadoc/forms.ts` | `pandadocForms`: `GET /` (admin), each form linked to `/pandadocDocuments?form=<id>` |
+| `functions/src/https/pandadoc/templates.ts` | `pandadocTemplates`: `GET /`, `GET /:id` (admin) |
+| `functions/src/https/pandadoc/notify.ts` | `https_pandadoc_notify` webhook |
+| `app/components/editors/pandadoc/form.gts` | `EditorsPandadocForm` iframe embed |
+| `app/models/pandadoc/{document,form,template}.ts`, `app/adapters/pandadoc.ts` (+ `pandadoc/document.ts` with `download()`), `app/serializers/pandadoc.ts` | Frontend data layer (FirebaseAdapter + JSON:API serializer) |
 
----
+`pandadoc-node-client` ^6 is in both `functions/package.json` and the root `package.json` (the
+frontend uses it for types in `app/models/pandadoc/document.ts`). Env: `PANDADOC_API_KEY` only.
 
-## How to use this skill
+## Embedded forms — `EditorsPandadocForm`
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
-
-| File | Covers |
-|------|--------|
-| `reference/02-documents-api-documents-ts.md` | Documents API — `documents.ts` |
-| `reference/05-webhook-notifications-notify-ts.md` | Webhook Notifications — `notify.ts` |
-| `reference/06-full-document-lifecycle-in-a3.md` | Full Document Lifecycle in A3 |
-
-## Architecture Overview
-
-### Backend File Map
-
-| File | Purpose |
-|---|---|
-| `functions/src/pandadoc/documents.ts` | Document CRUD — create from template, send, status check, download |
-| `functions/src/pandadoc/templates.ts` | Template listing and detail retrieval |
-| `functions/src/pandadoc/forms.ts` | Form submission handling |
-| `functions/src/pandadoc/notify.ts` | Webhook notification receiver for document events |
-| `functions/src/utils/pandadoc.ts` | Shared PandaDoc API client and auth config |
-
-### API Authentication
-
-PandaDoc uses API key authentication via the `Authorization` header:
-
-```typescript
-// functions/src/utils/pandadoc.ts
-import axios, { AxiosInstance } from 'axios';
-
-const PANDADOC_API_BASE = 'https://api.pandadoc.com/public/v1';
-
-const pandadocClient: AxiosInstance = axios.create({
-  baseURL: PANDADOC_API_BASE,
-  headers: {
-    Authorization: `API-Key ${process.env.PANDADOC_API_KEY}`,
-    'Content-Type': 'application/json',
-  },
-});
-
-export default pandadocClient;
+```gts
+<EditorsPandadocForm
+  @id={{config.pandaDoc.forms.w9NewAgents}}
+  @user={{@user}}
+  @fields={{hash name=@user.standardFullName businessName=@user.businessName …}}
+  @onComplete={{this.setW9NewAgentsForm}}
+/>
 ```
+(`app/components/contracting-form.gts`; `setW9NewAgentsForm(documentID)` stores the id on
+`user.w9NewAgentsForm` and saves.)
 
-### Key Points
+- Args: `id`, `user?`, `fields?`, `onLoad?`, `onStart?`, `onComplete?(documentID)`, `onError?`.
+- Builds the iframe URL: legacy hyphenated-UUID ids use `https://eform.pandadoc.com/?eform=`,
+  current 22-character ids use `https://form.pandadoc.com/form/` (`LEGACY_ID` regex).
+- Query params are JSON + `encodeURIComponent`: `recipients` (role **`Form signer`** must match
+  the PandaDoc recipient name), `metadata: { user: <uid> }`, prefilled `fields` (empty values
+  dropped).
+- Listens to `postMessage` events from that iframe only: `loaded`, `started`, `completed`,
+  `exception`.
+- Form ids live in `config.pandaDoc.forms` (`config/environment.js`): `w9NewAgents`,
+  `w9ExistingAgents`, `representingAgent`, `commissionAdvance`, `codeOfConduct`,
+  `trustedProgram`, `tmaAgentAgreement`, `tmaTrainingAttestation`.
+- Used by `contracting-form.gts`, `editors/website-order.gts`, `tma/onboarding.gts`,
+  `tma/training/finished.gts`, `templates/authenticated/contracting/trusted-program.gts`,
+  `templates/authenticated/settings/taxation.gts`.
 
-- **API key**: Stored in Cloud Functions environment config as `PANDADOC_API_KEY`.
-- **Base URL**: All calls target `https://api.pandadoc.com/public/v1`.
-- **Rate limits**: PandaDoc enforces rate limits; A3 handles 429 responses with exponential backoff.
-- **Axios instance**: A shared Axios instance ensures consistent auth headers and base URL.
+`metadata.user` is what ties a signed document back to an A3 user: the documents list filters
+on it and the webhook reads it.
 
----
-## Templates API — `templates.ts`
+## Webhook — `https_pandadoc_notify`
 
-### List Templates
+Raw `onRequest` (not `createHttpApp`). PandaDoc posts an array; the handler takes the first
+item:
 
-```typescript
-// GET /pandadoc/templates — List available templates
-const response = await pandadocClient.get('/templates', {
-  params: {
-    q: searchQuery,
-    count: 25,
-    page: 1,
-    tag: ['active'],
-    folder_uuid: folderId,
-  },
-});
+- `recipient_completed` → `addToAnalytics(data)` (reads document details; currently a no-op
+  placeholder after its lookups).
+- Anything whose `data.status !== 'document.completed'` → `200`.
+- `document.completed` → loads `users/{metadata.user}` and notifies admins with
+  `permission.isAdmin == true` and `preference.userSubmittedW9Notification == true`:
+  "<First> <Last> Completed W-9" via `createMultipleNotifications(…, 'agent', userDoc.ref)`.
+  Missing metadata/user → `NOT_ACCEPTABLE`.
 
-const templates = response.data.results;
-// Each template: { id, name, date_created, date_modified, version }
-```
+**Webhook verification is a maintainer decision** (#2314, #2325). Don't change it unless that is
+the task and any signing key is provisioned first.
 
-### Get Template Details
+## Adding a PandaDoc feature
 
-```typescript
-// GET /pandadoc/templates/:id/details — Get template fields and roles
-const response = await pandadocClient.get(`/templates/${templateId}/details`);
-const template = response.data;
+- New form: add its id to `config.pandaDoc.forms`, embed `EditorsPandadocForm` with `@user` so
+  `metadata.user` is set, and store the completed document id from `@onComplete` on the user
+  doc (follow `contracting-form.gts`).
+- New API call: add a route to the matching `https/pandadoc/*.ts` app, authorize from
+  `res.locals.authUser`, use the SDK class with `pandadoc` config, respond JSON:API
+  `{ data: { type: 'pandadoc/<model>', id, attributes } }`, `captureException` +
+  `HttpStatus.NOT_ACCEPTABLE` on SDK errors (the existing convention).
+- New webhook reaction: branch on `event` / `data.status` in `notify.ts`; keep it idempotent —
+  PandaDoc can redeliver.
 
-// template.tokens — array of token names defined in template
-// template.roles — array of roles (e.g., Client, Provider)
-// template.fields — form fields defined in template
-// template.images — image placeholders
-```
-
-### Template Management in A3
-
-A3 stores a mapping of template IDs to document types in Firestore:
-
-```typescript
-// Firestore: settings/pandadoc/templates
-{
-  serviceAgreement: 'tmpl_abc123...',
-  nda: 'tmpl_def456...',
-  invoice: 'tmpl_ghi789...',
-  proposalLetter: 'tmpl_jkl012...',
-}
-```
-
-This allows A3 to look up the correct template UUID by logical name rather than hardcoding IDs.
-
----
-## Forms API — `forms.ts`
-
-PandaDoc forms allow external data collection without requiring a full document.
-
-### Handle Form Submission
-
-```typescript
-// POST /pandadoc/forms/:id/submit — Process form data
-export async function handleFormSubmission(req: Request, res: Response) {
-  const { formId } = req.params;
-  const formData = req.body;
-
-  // Retrieve form details
-  const formResponse = await pandadocClient.get(`/forms/${formId}`);
-  const form = formResponse.data;
-
-  // Map form fields to Firestore data
-  const clientData = {
-    name: formData.fields.find((f: any) => f.name === 'full_name')?.value,
-    email: formData.fields.find((f: any) => f.name === 'email')?.value,
-    phone: formData.fields.find((f: any) => f.name === 'phone')?.value,
-    company: formData.fields.find((f: any) => f.name === 'company')?.value,
-    message: formData.fields.find((f: any) => f.name === 'message')?.value,
-  };
-
-  // Create or update client in Firestore
-  await admin.firestore()
-    .collection('organizations').doc(orgId)
-    .collection('clients').add({
-      ...clientData,
-      source: 'pandadoc_form',
-      formId: formId,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-
-  return res.json({ success: true });
-}
-```
-
----
-## Environment Variables Required
-
-| Variable | Description |
-|---|---|
-| `PANDADOC_API_KEY` | API key from PandaDoc dashboard |
-| `PANDADOC_WEBHOOK_SECRET` | Shared secret for webhook verification (optional) |
-
----
-## Common Patterns and Best Practices
-
-1. **Always use metadata**: Attach `firebaseUid`, `organizationId`, and `dealId` to every document. This enables Firestore lookups from webhooks.
-2. **Template versioning**: When PandaDoc templates are updated, test token mapping in staging before deploying.
-3. **Idempotent webhook handlers**: Store processed event IDs to prevent duplicate processing.
-4. **PDF archival**: Always download and store the signed PDF in Firebase Storage. Do not rely solely on PandaDoc for long-term storage.
-5. **Timeout handling**: PandaDoc document creation can take several seconds. Set appropriate timeouts on the Axios client (30s minimum).
-6. **Sandbox mode**: PandaDoc provides a sandbox environment for testing. Use the sandbox API key in staging environments.
+Docs: https://developers.pandadoc.com/reference/about

@@ -1,426 +1,189 @@
 ---
 name: ember-cli-flash
-description: ember-cli-flash reference — toast notification service used across A3 for user feedback messages (success, danger, warning, info)
-version: 0.1.0
+description: ember-cli-flash 6 reference for A3 — toast feedback via the @confirm/@loading/@notify decorators in a3/utils/form-decorators.ts with tKey('models.<model>.actions.<action>.<result>') keys, direct flashMessages calls for the rest, the Toasts renderer, and .flash-* test assertions
+version: 0.2.0
 ---
 
-# ember-cli-flash Reference
+# ember-cli-flash in A3
 
-## Overview
+A3 shows every success/error/confirm/loading message as a toast from `ember-cli-flash` 6.
+Most code never touches the service directly: it decorates the action with the helpers in
+`app/utils/form-decorators.ts`, and the decorator looks up the translation, shows the toast,
+reports errors to Sentry, and swallows the error.
 
-`ember-cli-flash` provides a flash message service for showing toast-style notifications to users. A3 uses it throughout the entire application for feedback on save operations, error reporting, deletion confirmations, and any other user-facing notifications. The service is injected as `flash-messages` and provides methods for each message type: `success`, `danger`, `warning`, and `info`.
+## 1. Default: decorate the action (use this for saves, deletes, archives, exports)
 
-**Package**: `ember-cli-flash`
-**Service name**: `flash-messages`
-**Version**: 5.x (compatible with Ember 5+)
+```ts
+import { action } from '@ember/object';
+import { confirm, loading, notify } from 'a3/utils/form-decorators';
+import { tKey } from 'ember-intl';
 
-## Service Injection
+// app/components/contracting-form.gts
+@action
+@notify(
+  tKey('models.license.actions.save.success'),
+  tKey('models.license.actions.save.error'),
+)
+async saveLicense(license: LicenseModel) {
+  await license.save();
+  await Promise.all((await license.files).map((file) => file.save()));
+  this.cancelLicense(license);
+}
 
-```typescript
-import Component from '@glimmer/component';
+@action
+@confirm(tKey('models.license.actions.delete.confirm'))
+@notify(
+  tKey('models.license.actions.delete.success'),
+  tKey('models.license.actions.delete.error'),
+)
+async deleteLicense(license: LicenseModel) {
+  await license.destroyRecord();
+}
+
+// app/templates/admin/accounting/statements/statement.gts — all three stacked
+@action
+@confirm(tKey('models.statement.actions.publish.confirm'))
+@loading(tKey('models.statement.actions.publish.loading'))
+@notify(
+  tKey('models.statement.actions.publish.success'),
+  tKey('models.statement.actions.publish.error'),
+)
+async publish(statement: StatementModel) {
+  await statement.publish();
+}
+```
+
+What each decorator does (read `app/utils/form-decorators.ts`, it is short):
+
+| Decorator | Behavior |
+|---|---|
+| `@confirm(key)` | `window.confirm(intl.t(key))`; the method only runs if the user accepts. |
+| `@loading(key)` | Shows a sticky `info` toast `"<message>…"` (it appends the ellipsis, so the YAML string has none), waits 300 ms, runs the method, then removes sticky info toasts. |
+| `@notify(successKey, errorKey, { skipSuccess? })` | On success shows `flashMessages.success`. On throw: `captureException(error)` (Sentry), then `flashMessages.danger`. **The error is swallowed**, so the method resolves to `undefined` and callers can't tell it failed. |
+
+Rules that hold across the ~190 files that use them:
+
+- Stack order is `@action` → `@confirm` → `@loading` → `@notify` → method. `@action` stays outermost.
+- Wrap every key in `tKey()` (from `ember-intl`). It returns the string unchanged, but it lets
+  `pnpm lint:intl` (`no-unused-keys` / `no-missing-keys`) see the key.
+- If a key doesn't exist, the decorators show the raw string (`intl.exists(key) ? intl.t(key) : key`).
+  That's how a few call sites pass literal text, for example `@loading('Generating export')`. Don't copy that: add a key.
+- `errorKey` can be a function `(this: Host, error) => key` that maps the error to a message.
+  `app/components/multi-factor-authentication.gts` maps `FirebaseError` codes to `errors.firebase.auth.*` this way.
+- Pass `''` as `successKey` together with `{ skipSuccess: true }` when the action has no success toast
+  (e.g. `@notify('', tKey('components.csvImport.saveError'), { skipSuccess: true })`).
+- Button spinners don't come from the decorator. Forms bind to `model.isSaving` (see
+  `app/components/modals/editor.gts`). Non-save async work uses an ember-concurrency task
+  (see the `ember-concurrency` skill).
+
+### Key convention
+
+Keys live in `translations/models/en-us.yml` under `<model>.actions.<action>.<result>` and are
+referenced as `models.<model>.actions.<action>.<result>`:
+
+```yaml
+# translations/models/en-us.yml
+agency:
+  actions:
+    save:
+      success: Saved agency
+      error: Could not save agency
+    archive:
+      confirm: Are you sure you want to archive this agency?
+      success: Archived agency
+      error: Could not archive agency
+    unarchive:
+      success: Unarchived agency
+      error: Could not unarchive agency
+    delete:
+      confirm: Are you sure you want to delete this agency?
+      success: Deleted agency
+      error: Could not delete agency
+```
+
+The most common actions are `save` and `delete`, followed by `archive`, `saveSelected`, `unarchive`, `download`, and `publish`. Results are
+`success`, `error`, `confirm`, and `loading`. A message that doesn't belong to a model goes in
+`translations/components/en-us.yml` (`components.<component>.*`) or `translations/routes/en-us.yml`
+(`routes.<route path>.*`). There is no `messages.*` namespace. See the `ember-intl` skill for the file layout.
+
+## 2. Direct service calls (the minority, ~20 files)
+
+Use the service directly for feedback that isn't a single decorated action, such as clipboard
+copies, multi-step imports with partial-success warnings, or push notifications:
+
+```ts
 import { service } from '@ember/service';
-import type FlashMessageService from 'ember-cli-flash/services/flash-messages';
+import Component from '@glimmer/component';
+import type FlashMessages from 'ember-cli-flash/services/flash-messages';
+import { type IntlService as Intl } from 'ember-intl';
 
-export default class MyComponent extends Component {
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-}
-```
+// app/components/tma/purl-send/external.gts (signature and template omitted)
+export default class TmaPurlSendExternal extends Component {
+  @service declare flashMessages: FlashMessages;
+  @service declare intl: Intl;
 
-The service can be injected in components, routes, services, and controllers.
-
-## Message Methods
-
-### success()
-
-Used for confirming successful operations — saves, creates, updates, deletes.
-
-```typescript
-this.flashMessages.success('Client saved successfully');
-
-// With options
-this.flashMessages.success('Client saved successfully', {
-  timeout: 5000,        // Auto-dismiss after 5 seconds (default: 3000)
-  sticky: false,        // Whether message stays until dismissed (default: false)
-  showProgress: true,   // Show countdown progress bar (default: false)
-});
-```
-
-### danger()
-
-Used for error messages — failed saves, validation errors, server errors.
-
-```typescript
-this.flashMessages.danger('Failed to save client. Please try again.');
-
-// With longer timeout for errors
-this.flashMessages.danger('An unexpected error occurred. Please contact support.', {
-  timeout: 8000,
-  sticky: false,
-});
-```
-
-### warning()
-
-Used for non-critical warnings — approaching limits, deprecated actions, potential issues.
-
-```typescript
-this.flashMessages.warning('This contract expires in 30 days');
-
-this.flashMessages.warning('You have unsaved changes that will be lost', {
-  timeout: 6000,
-});
-```
-
-### info()
-
-Used for neutral informational messages — status updates, tips, non-actionable information.
-
-```typescript
-this.flashMessages.info('Report generation has started. You will be notified when complete.');
-
-this.flashMessages.info('Tip: You can use keyboard shortcuts to navigate faster', {
-  timeout: 10000,
-});
-```
-
-## Message Options
-
-All message methods accept an optional second argument with these options:
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `timeout` | `number` | `3000` | Milliseconds before auto-dismiss. Set to `0` to disable. |
-| `sticky` | `boolean` | `false` | If `true`, message stays until user dismisses it. Overrides `timeout`. |
-| `showProgress` | `boolean` | `false` | Shows a countdown progress bar. |
-| `extendedTimeout` | `number` | `0` | Additional time on hover before dismiss. |
-| `destroyOnClick` | `boolean` | `true` | Whether clicking the message dismisses it. |
-| `onDestroy` | `() => void` | `undefined` | Callback fired when message is dismissed. |
-| `priority` | `number` | `100` | Higher priority messages appear first. |
-
-### Sticky Messages
-
-For critical information the user must acknowledge:
-
-```typescript
-this.flashMessages.danger('Your session will expire in 5 minutes. Please save your work.', {
-  sticky: true,          // Won't auto-dismiss
-  destroyOnClick: true,  // User must click to dismiss
-  priority: 200,         // Show above other messages
-});
-```
-
-### Extended Timeout on Hover
-
-Gives users more time to read when they hover over the message:
-
-```typescript
-this.flashMessages.info('Your report is being generated. This may take a few minutes.', {
-  timeout: 5000,
-  extendedTimeout: 10000, // Adds 10s when user hovers
-});
-```
-
-### onDestroy Callback
-
-Run logic when a message is dismissed:
-
-```typescript
-this.flashMessages.warning('Undo delete?', {
-  timeout: 8000,
-  onDestroy: () => {
-    // If the user didn't click undo before the message dismissed,
-    // finalize the deletion
-    this.finalizeDelete();
-  },
-});
-```
-
-## clearMessages()
-
-Remove all active flash messages. Useful when navigating away or resetting state:
-
-```typescript
-this.flashMessages.clearMessages();
-```
-
-Clear messages of a specific type:
-
-```typescript
-// Clear only danger messages
-this.flashMessages.queue
-  .filter((msg) => msg.type === 'danger')
-  .forEach((msg) => msg.destroyMessage());
-```
-
-## Flash Message Queue
-
-The service maintains a `queue` array of active messages. You can inspect it:
-
-```typescript
-// Number of active messages
-this.flashMessages.queue.length;
-
-// Check if there are any error messages showing
-this.flashMessages.queue.some((msg) => msg.type === 'danger');
-
-// Get all messages
-this.flashMessages.queue.forEach((msg) => {
-  console.log(msg.type, msg.message);
-});
-```
-
-## Rendering Flash Messages in the Template
-
-Flash messages are rendered by the `{{flash-message}}` component, typically placed once in the application layout template. In A3, this is in the main application template or an authenticated layout:
-
-```gts
-import FlashMessage from 'ember-cli-flash/components/flash-message';
-
-<template>
-  <div class="flash-messages-container" aria-live="polite" role="status">
-    {{#each this.flashMessages.arrangedQueue as |flash|}}
-      <FlashMessage @flash={{flash}} as |component flash|>
-        <div class="d-flex align-items-center">
-          {{#if (eq flash.type 'success')}}
-            <Icon @icon="circle-check" @class="me-2" />
-          {{else if (eq flash.type 'danger')}}
-            <Icon @icon="circle-xmark" @class="me-2" />
-          {{else if (eq flash.type 'warning')}}
-            <Icon @icon="triangle-exclamation" @class="me-2" />
-          {{else}}
-            <Icon @icon="circle-info" @class="me-2" />
-          {{/if}}
-          <span>{{flash.message}}</span>
-        </div>
-        {{#if flash.showProgress}}
-          <div class="flash-progress-bar" style={{component.progressDuration}} />
-        {{/if}}
-      </FlashMessage>
-    {{/each}}
-  </div>
-</template>
-```
-
-### arrangedQueue vs queue
-
-- `queue` is the raw array of messages.
-- `arrangedQueue` is the sorted/filtered version respecting priorities and position. Always use `arrangedQueue` in templates.
-
-## Styling Flash Messages
-
-A3 styles flash messages using Bootstrap alert classes mapped to flash types:
-
-```css
-/* In A3, flash messages are styled to match the design system */
-.flash-message {
-  position: fixed;
-  top: 1rem;
-  right: 1rem;
-  z-index: 9999;
-  min-width: 300px;
-  max-width: 500px;
-  animation: slideInRight 0.3s ease-out;
-}
-
-.flash-message.success { @extend .alert-success; }
-.flash-message.danger  { @extend .alert-danger; }
-.flash-message.warning { @extend .alert-warning; }
-.flash-message.info    { @extend .alert-info; }
-
-.flash-progress-bar {
-  height: 3px;
-  background: rgba(255, 255, 255, 0.7);
-  transition: width linear;
-}
-
-@keyframes slideInRight {
-  from { transform: translateX(100%); opacity: 0; }
-  to   { transform: translateX(0);    opacity: 1; }
-}
-```
-
-## Configuration
-
-Flash message defaults are configured in `config/environment.js`:
-
-```javascript
-// config/environment.js
-module.exports = function (environment) {
-  const ENV = {
-    // ...
-    flashMessageDefaults: {
-      timeout: 3000,
-      extendedTimeout: 0,
-      priority: 100,
-      sticky: false,
-      showProgress: false,
-      type: 'info',
-      types: ['success', 'info', 'warning', 'danger'],
-      injectionFactories: ['route', 'controller', 'component', 'service'],
-    },
+  copied = () => {
+    this.flashMessages.success(this.intl.t('routes.tma.purls.linkCopied'));
   };
-  return ENV;
-};
-```
 
-## Common A3 Patterns
-
-### Save Success / Error Pattern
-
-The most common pattern in A3 — used in virtually every form component:
-
-```typescript
-import Component from '@glimmer/component';
-import { service } from '@ember/service';
-import { task } from 'ember-concurrency';
-import type FlashMessageService from 'ember-cli-flash/services/flash-messages';
-import type { IntlService } from 'ember-intl';
-
-export default class ClientFormComponent extends Component {
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-  @service declare intl: IntlService;
-
-  saveTask = task(async () => {
-    const isValid = this.args.model.validate();
-    if (!isValid) {
-      this.flashMessages.danger(this.intl.t('messages.validationFailed'));
-      return;
-    }
-
-    try {
-      await this.args.model.save();
-      this.flashMessages.success(this.intl.t('messages.saved'));
-      this.args.onSave?.();
-    } catch (error) {
-      this.flashMessages.danger(this.intl.t('messages.saveFailed'));
-    }
-  }).drop();
+  copyFailed = () => {
+    this.flashMessages.danger(this.intl.t('components.copyInput.copyFailed'));
+  };
 }
 ```
 
-### Delete with Confirmation Feedback
+- Inject with `@service declare flashMessages: FlashMessages;`. The `'flash-messages'` service is
+  registered in the `@ember/service` `Registry` in `types/global.d.ts`.
+- Types in use are `success`, `danger`, `warning`, and `info`. The service also has `alert`, `secondary`, `add(options)`,
+  `clearMessages()`, `queue`, `findBy`, and `removeBy`.
+- A titled toast with no type, as used for FCM push messages in `app/routes/application.ts` and
+  `app/components/desktop-notifications.gts`, looks like this:
+  `this.flashMessages.add({ type: '', title, message: body });`
+- Always pass translated text (`this.intl.t(...)`), never raw English.
 
-```typescript
-deleteTask = task(async () => {
-  this.args.model.deleteRecord();
-  try {
-    await this.args.model.save();
-    this.flashMessages.success(this.intl.t('messages.deleted'));
-    this.router.transitionTo('authenticated.clients');
-  } catch (error) {
-    this.args.model.rollbackAttributes();
-    this.flashMessages.danger(this.intl.t('messages.deleteFailed'));
-  }
-}).drop();
+## 3. Rendering: `app/components/toasts.gts`
+
+`<Toasts />` is rendered once in `app/templates/application.gts`. It loops over
+`this.flashMessages.queue` and wraps each one in `FlashMessage` (from
+`ember-cli-flash/components/flash-message`) with `@messageStylePrefix="flash-"`, which renders the DS
+`Toast` inside a `ToastContainer` (both from `@trusted-american/ember`). The title comes from
+`components.toasts.success|warning|info|error`, or from `flash.title` for untyped messages.
+Sticky toasts (from `@loading`) have no close button. Don't add another renderer.
+
+## 4. Configuration: read this before changing defaults
+
+`config/environment.js` sets
+`ENV.flashMessageDefaults = { timeout: 4000, destroyOnClick: false, extendedTimeout: 150 }`.
+**ember-cli-flash 6 doesn't read `ENV`.** Defaults come from the service's
+`flashMessageDefaults` getter, and A3 has no `app/services/flash-messages.ts` override, so the
+library defaults apply: `timeout: 3000`, `extendedTimeout: 0`, `destroyOnClick: true`, `sticky: false`.
+To really change defaults, subclass `FlashMessagesService` (from `ember-cli-flash`) in
+`app/services/flash-messages.ts` and override the getter. Treat that as a separate, deliberate change.
+
+## 5. Testing
+
+Each toast gets the class `flash-<type>`, so tests assert on that:
+
+```ts
+// tests/acceptance/admin/accounting/statements/statement-test.ts
+await click('[data-test-notes] [data-test-save]');
+assert.dom('.flash-success').exists();
+
+window.confirm = () => true; // @confirm uses window.confirm
+await click('[data-test-notes] [data-test-note]');
+await click('[data-test-notes] [data-test-delete]');
+assert.dom('.flash-success').exists();
 ```
 
-### Bulk Operation Feedback
+- Use `.flash-success`, `.flash-danger`, and `.flash-warning`. No `data-test-flash-*` attributes exist.
+- Stub `window.confirm` before clicking anything wrapped in `@confirm`. Restore it in `afterEach`
+  if the module checks both paths (see `tests/acceptance/admin/carriers/carrier/contracting/levels-test.ts`).
+- Toasts stack and outlive the next click, so an earlier `.flash-success` can still be on screen.
+  Assert on `.flash-danger` not existing when you need to prove the second action succeeded.
+- `tests/integration/components/toasts-test.gts` covers the renderer itself.
 
-```typescript
-bulkUpdateTask = task(async () => {
-  let successCount = 0;
-  let failCount = 0;
+## Further investigation
 
-  for (const item of this.selectedItems) {
-    try {
-      item.status = 'active';
-      await item.save();
-      successCount++;
-    } catch {
-      failCount++;
-    }
-  }
-
-  if (failCount === 0) {
-    this.flashMessages.success(
-      this.intl.t('messages.bulkUpdateSuccess', { count: successCount })
-    );
-  } else {
-    this.flashMessages.warning(
-      this.intl.t('messages.bulkUpdatePartial', { success: successCount, fail: failCount })
-    );
-  }
-}).drop();
-```
-
-### Copy to Clipboard Feedback
-
-```typescript
-copyToClipboard = async (text: string) => {
-  try {
-    await navigator.clipboard.writeText(text);
-    this.flashMessages.success(this.intl.t('messages.copiedToClipboard'));
-  } catch {
-    this.flashMessages.danger(this.intl.t('messages.copyFailed'));
-  }
-};
-```
-
-### Clear Messages on Route Transition
-
-In A3, flash messages are cleared when navigating to a new route to avoid stale messages:
-
-```typescript
-import Route from '@ember/routing/route';
-import { service } from '@ember/service';
-import type FlashMessageService from 'ember-cli-flash/services/flash-messages';
-
-export default class ApplicationRoute extends Route {
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-
-  beforeModel() {
-    this.router.on('routeWillChange', () => {
-      this.flashMessages.clearMessages();
-    });
-  }
-}
-```
-
-## i18n Integration with ember-intl
-
-A3 uses ember-intl for all user-facing strings, including flash messages. Translation keys are passed through the `intl.t()` method:
-
-```typescript
-// In component
-this.flashMessages.success(this.intl.t('messages.saved'));
-this.flashMessages.danger(this.intl.t('messages.saveFailed'));
-```
-
-```yaml
-# translations/en-us.yaml
-messages:
-  saved: "Changes saved successfully"
-  saveFailed: "Failed to save changes. Please try again."
-  deleted: "Record deleted successfully"
-  deleteFailed: "Failed to delete record. Please try again."
-  validationFailed: "Please fix the errors before saving"
-  copiedToClipboard: "Copied to clipboard"
-  copyFailed: "Failed to copy to clipboard"
-  bulkUpdateSuccess: "{count} records updated successfully"
-  bulkUpdatePartial: "{success} records updated, {fail} failed"
-```
-
-With interpolation:
-
-```typescript
-this.flashMessages.success(
-  this.intl.t('messages.clientCreated', { name: model.fullName })
-);
-```
-
-```yaml
-messages:
-  clientCreated: "Client {name} created successfully"
-```
-
-## Accessibility
-
-- The flash message container should have `aria-live="polite"` and `role="status"` so screen readers announce new messages.
-- For `danger` messages that require immediate attention, use `aria-live="assertive"`.
-- Ensure messages have sufficient color contrast and do not rely solely on color to convey meaning (use icons alongside color).
-
-## Further Investigation
-
-- **ember-cli-flash GitHub**: https://github.com/poteto/ember-cli-flash
-- **ember-cli-flash API Docs**: https://github.com/poteto/ember-cli-flash#api
-- **WAI-ARIA Live Regions**: https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/ARIA_Live_Regions
+- `app/utils/form-decorators.ts`, `app/components/toasts.gts`
+- Installed API: `node_modules/ember-cli-flash/declarations/services/flash-messages.d.ts`
+- https://github.com/adopted-ember-addons/ember-cli-flash

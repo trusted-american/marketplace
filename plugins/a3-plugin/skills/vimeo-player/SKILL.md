@@ -1,413 +1,93 @@
 ---
 name: vimeo-player
-description: Vimeo Player SDK reference — @vimeo/player for embedded video playback in A3 training/resource content
-version: 0.1.0
+description: Vimeo in A3 — the template-only <VimeoPlayer @src @title @onPlay @onPlaying @onEnd> component (app/components/vimeo-player.gts) wrapping @vimeo/player 2.30 on a 16x9 Ratio iframe, plus app/utils/vimeo.ts (parseVimeoURL / toVimeoEmbedURL) used by the learning-module model
+version: 0.2.0
 ---
 
-# Vimeo Player SDK Reference
+# Vimeo Player — A3 Reference
 
-## Package: @vimeo/player
+Installed: `@vimeo/player` 2.30.x, which ships its own types (`types/player.d.ts`,
+exporting `VimeoEvent` etc.). `@types/vimeo__player` is also in `package.json`, but A3 code
+imports types from `@vimeo/player` itself.
 
-The official Vimeo Player JavaScript SDK for controlling embedded Vimeo videos. A3 uses this for training videos, resource content, and compliance course playback.
+## The component (`app/components/vimeo-player.gts`)
 
-### Installation
+There is exactly one Vimeo component. It is template-only (`TOC`): a local function modifier
+builds a `Player` on the iframe, so you never create one yourself.
 
-```bash
-pnpm add @vimeo/player
-```
-
-### Import
-
-```typescript
-import Player from '@vimeo/player';
-```
-
-## Player Constructor
-
-### From a Container Element (Recommended)
-
-```typescript
-const container = document.getElementById('vimeo-container');
-
-const player = new Player(container, {
-  id: 123456789,              // Vimeo video ID
-  width: 640,                  // Player width in px
-  height: 360,                 // Player height in px
-  autoplay: false,
-  loop: false,
-  muted: false,
-  autopause: true,             // Pause when another Vimeo player starts
-  background: false,           // Background mode (no controls, loops, muted)
-  byline: false,               // Hide uploader byline
-  color: '1a73e8',             // Player accent color (hex without #)
-  controls: true,
-  dnt: false,                  // Do Not Track
-  keyboard: true,              // Keyboard input
-  pip: true,                   // Picture-in-Picture button
-  playsinline: true,           // Inline playback on mobile
-  portrait: false,             // Hide uploader portrait
-  quality: 'auto',             // 'auto' | '4K' | '2K' | '1080p' | '720p' | '540p' | '360p'
-  responsive: true,            // Auto-resize to container
-  speed: true,                 // Show speed controls
-  title: false,                // Hide video title
-  transparent: true,           // Transparent background on player
-});
-```
-
-### From a URL
-
-```typescript
-const player = new Player(container, {
-  url: 'https://vimeo.com/123456789',
-  responsive: true,
-});
-```
-
-### From an Existing iframe
-
-```typescript
-// If there's already a Vimeo iframe in the DOM
-const iframe = document.querySelector<HTMLIFrameElement>('#vimeo-iframe');
-const player = new Player(iframe);
-```
-
-## Player Methods
-
-All methods return Promises.
-
-### Playback Control
-
-```typescript
-// Play
-await player.play();
-
-// Pause
-await player.pause();
-
-// Check if paused
-const paused = await player.getPaused(); // boolean
-
-// Check if video ended
-const ended = await player.getEnded(); // boolean
-
-// Seek to time (in seconds)
-await player.setCurrentTime(30.5);
-const currentTime = await player.getCurrentTime(); // number (seconds)
-
-// Set playback rate
-await player.setPlaybackRate(1.5); // 0.5 to 2
-const rate = await player.getPlaybackRate();
-```
-
-### Volume
-
-```typescript
-await player.setVolume(0.75); // 0 to 1
-const volume = await player.getVolume();
-
-await player.setMuted(true);
-const muted = await player.getMuted();
-```
-
-### Video Information
-
-```typescript
-const title = await player.getVideoTitle();
-const duration = await player.getDuration();       // Total seconds
-const videoId = await player.getVideoId();
-const videoUrl = await player.getVideoUrl();
-const width = await player.getVideoWidth();
-const height = await player.getVideoHeight();
-
-// Quality
-const qualities = await player.getQualities();      // Available qualities
-const quality = await player.getQuality();           // Current quality
-await player.setQuality('1080p');
-```
-
-### Chapters and Text Tracks
-
-```typescript
-const chapters = await player.getChapters();
-// => [{ startTime: 0, title: 'Intro', index: 1 }, ...]
-
-const currentChapter = await player.getCurrentChapter();
-
-// Text tracks (subtitles/captions)
-const textTracks = await player.getTextTracks();
-await player.enableTextTrack('en');   // Enable English captions
-await player.disableTextTrack();
-```
-
-### Player State
-
-```typescript
-// Get buffered percentage
-const buffered = await player.getBuffered(); // 0 to 1
-
-// Get played ranges (TimeRanges-like)
-const played = await player.getPlayed();
-
-// Get seeking state
-const seeking = await player.getSeeking();
-```
-
-### Destroy
-
-```typescript
-// Remove the player and clean up
-await player.destroy();
-// Container element is emptied
-```
-
-## Events
-
-### Registering Event Listeners
-
-```typescript
-player.on('play', (data) => {
-  console.log('Playing at', data.seconds, 'of', data.duration);
-});
-
-player.on('pause', (data) => {
-  console.log('Paused at', data.seconds);
-});
-
-player.on('ended', (data) => {
-  console.log('Video ended');
-  markTrainingComplete();
-});
-
-player.on('timeupdate', (data) => {
-  // Fires ~4 times per second during playback
-  console.log('Time:', data.seconds);
-  console.log('Percent:', data.percent); // 0 to 1
-  console.log('Duration:', data.duration);
-  updateProgressBar(data.percent);
-});
-
-player.on('progress', (data) => {
-  // Buffering progress
-  console.log('Buffered:', data.percent);
-});
-
-player.on('seeked', (data) => {
-  console.log('Seeked to', data.seconds);
-});
-
-player.on('volumechange', (data) => {
-  console.log('Volume:', data.volume);
-});
-
-player.on('playbackratechange', (data) => {
-  console.log('Speed:', data.playbackRate);
-});
-
-player.on('loaded', (data) => {
-  console.log('Video loaded, ID:', data.id);
-});
-
-player.on('error', (data) => {
-  console.error('Player error:', data.message);
-  // data.method — the method that triggered the error
-  // data.name — error name
-});
-
-// Chapter change
-player.on('chapterchange', (data) => {
-  console.log('Chapter:', data.title, 'at', data.startTime);
-});
-
-// Quality change
-player.on('qualitychange', (data) => {
-  console.log('Quality changed to:', data.quality);
-});
-```
-
-### Removing Listeners
-
-```typescript
-// Remove a specific handler
-player.off('timeupdate', myHandler);
-
-// Remove all handlers for an event
-player.off('timeupdate');
-```
-
-## Responsive Embedding
-
-For responsive layouts, use the `responsive: true` option and ensure the container has a defined width:
-
-```html
-<div id="vimeo-container" style="width: 100%; max-width: 800px;"></div>
-```
-
-```typescript
-const player = new Player(container, {
-  id: 123456789,
-  responsive: true,
-});
-```
-
-The SDK injects an iframe wrapped in a `<div>` with `padding-bottom` to maintain 16:9 aspect ratio.
-
-### Custom Aspect Ratio
-
-```css
-.vimeo-wrapper {
-  position: relative;
-  width: 100%;
-  padding-bottom: 56.25%; /* 16:9 */
-  overflow: hidden;
-}
-
-.vimeo-wrapper iframe {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-}
-```
-
-## Ember Component Integration
-
-A3 pattern for wrapping the Vimeo player in a Glimmer component:
-
-```typescript
-// app/components/vimeo-player.gts
-import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
-import { modifier } from 'ember-modifier';
-import Player from '@vimeo/player';
-
-interface VimeoPlayerSignature {
+```gts
+export interface VimeoPlayerSignature {
   Args: {
-    videoId: number;
-    onEnded?: () => void;
-    onProgress?: (percent: number) => void;
-    autoplay?: boolean;
+    src: string;
+    title: string;
+    onPlay?: () => void;
+    onPlaying?: (progress: VimeoEvent) => void;
+    onEnd?: () => void;
   };
   Element: HTMLDivElement;
 }
 
-export default class VimeoPlayerComponent extends Component<VimeoPlayerSignature> {
-  @tracked player: Player | null = null;
-  @tracked isPlaying = false;
-  @tracked progress = 0;
-
-  setupPlayer = modifier((element: HTMLDivElement) => {
-    const player = new Player(element, {
-      id: this.args.videoId,
-      responsive: true,
-      autoplay: this.args.autoplay ?? false,
-      title: false,
-      byline: false,
-      portrait: false,
-    });
-
-    this.player = player;
-
-    player.on('play', () => {
-      this.isPlaying = true;
-    });
-
-    player.on('pause', () => {
-      this.isPlaying = false;
-    });
-
-    player.on('timeupdate', (data) => {
-      this.progress = data.percent;
-      this.args.onProgress?.(data.percent);
-    });
-
-    player.on('ended', () => {
-      this.isPlaying = false;
-      this.args.onEnded?.();
-    });
-
-    // Cleanup on element destruction
-    return () => {
-      player.destroy();
-    };
-  });
-
-  @action async togglePlay() {
-    if (!this.player) return;
-    const paused = await this.player.getPaused();
-    if (paused) {
-      await this.player.play();
-    } else {
-      await this.player.pause();
-    }
-  }
-}
+const VimeoPlayer: TOC<VimeoPlayerSignature> = <template>
+  <Ratio @ratio="16x9" ...attributes>
+    <iframe
+      src={{@src}}
+      allow="autoplay; fullscreen; picture-in-picture"
+      title={{@title}}
+      data-test-player
+      {{setup @onPlay @onPlaying @onEnd}}
+    ></iframe>
+  </Ratio>
+</template>;
 ```
 
-### Template Usage
+The `setup` modifier calls `new Player(element)` on the iframe and wires:
 
-```handlebars
-<VimeoPlayer
-  @videoId={{12345}}
-  @onEnded={{this.markComplete}}
-  @onProgress={{this.trackProgress}}
-/>
-```
+| Arg | Vimeo event | Notes |
+|-----|-------------|-------|
+| `@onPlay` | `play` | called with no args |
+| `@onPlaying` | `progress` | receives `VimeoEvent` (`{ duration, percent, seconds }`). Vimeo's `progress` reports **buffering** progress. For watched time, the event is `timeupdate`, which the component doesn't wire |
+| `@onEnd` | `ended` | called with no args. Doesn't fire when the video loops |
 
-## Tracking Video Completion in A3
+`...attributes` lands on the `Ratio` wrapper (from `@trusted-american/ember`), so pass layout
+classes like `class="tw:mb-4"` directly. The modifier registers no teardown and doesn't call
+`player.destroy()`. The iframe is removed with the component.
 
-A3 tracks training video completion by monitoring playback progress:
+## Real usage
 
-```typescript
-// Track watched segments to prevent skipping
-const watchedSegments: Set<number> = new Set();
+| Where | Args |
+|-------|------|
+| `app/components/viewers/learning-module.gts` | `@src={{@model.embedURL}} @title={{@model.title}} @onEnd={{@model.complete}}`. Finishing the video marks the module complete |
+| `app/components/tma/training/lesson.gts` | `@src={{@trainingModule.media.src}} @title={{@trainingModule.media.title}}` |
+| `app/templates/authenticated/tools/costs.gts` | a fixed `player.vimeo.com/video/<id>` URL and a translated `@title` |
 
-player.on('timeupdate', (data) => {
-  // Record each second watched
-  const second = Math.floor(data.seconds);
-  watchedSegments.add(second);
+Only `@onEnd` is used anywhere today. Completion is local: `LearningModuleModel.complete()`
+appends the id to `completeLearningModules`, a `@localStorage` array on the model. A3 has no
+watch-percentage tracking, no server-side progress, and no "90% watched" rule. Don't assume
+one exists.
 
-  // Calculate actual watch percentage (not just seek position)
-  const totalSeconds = Math.floor(data.duration);
-  const watchedPercent = watchedSegments.size / totalSeconds;
+## URL handling (`app/utils/vimeo.ts`)
 
-  if (watchedPercent >= 0.9) {
-    // User has watched at least 90% of unique content
-    markVideoComplete(videoId);
-  }
-});
-```
+`@src` must be a player URL: `https://player.vimeo.com/video/{id}`, plus `?h={hash}` for an
+unlisted video. The player refuses to play an unlisted video without its privacy hash.
 
-## Loading Videos Dynamically
+- `parseVimeoURL(input)` → `{ id, hash? } | null`. Accepts player URLs (any extra query params),
+  `vimeo.com/{id}` and `vimeo.com/{id}/{hash}` share links, `www.`/`http:`/scheme-less input.
+  Returns `null` for other hosts, channel/showcase pages, and local `/assets/...` paths.
+- `toVimeoEmbedURL(input)` → the canonical player URL, or `null`.
 
-```typescript
-// Change the video without destroying the player
-await player.loadVideo(newVideoId);
-// or
-await player.loadVideo('https://vimeo.com/987654321');
+`app/models/learning-module.ts` validates `embedURL` with `parseVimeoURL` (custom
+ember-model-validator rule, message "Enter a Vimeo link, e.g. https://vimeo.com/123456789"), and
+its `save()` normalizes `embedURL` through `toVimeoEmbedURL` before writing. For any new model
+that stores a Vimeo link, reuse both rather than storing raw pasted URLs.
 
-// The 'loaded' event fires when the new video is ready
-player.on('loaded', (data) => {
-  console.log('New video loaded:', data.id);
-});
-```
+## Tests
 
-## Privacy and DRM
+- `tests/integration/components/vimeo-player-test.gts` renders `<VimeoPlayer @src @title />`
+  and asserts on `[data-test-player]`'s `src`/`title`.
+- `tests/unit/utils/vimeo-test.ts` covers `parseVimeoURL` / `toVimeoEmbedURL`.
 
-```typescript
-const player = new Player(container, {
-  id: videoId,
-  dnt: true,    // Do Not Track — disables tracking cookies and analytics
-});
-```
+## Extending
 
-For private/domain-restricted videos, ensure the embedding domain is whitelisted in Vimeo video settings.
-
-## Common Pitfalls
-
-1. **Destroyed player:** Calling methods on a destroyed player throws. Always null-check before method calls.
-2. **Multiple instances:** `autopause: true` (default) pauses other Vimeo players when one starts. Set to `false` if you need simultaneous playback.
-3. **Mobile autoplay:** Browsers block autoplay with sound on mobile. Use `muted: true` with `autoplay: true` for mobile-safe autoplay.
-4. **Responsive + fixed height:** Do not set both `responsive: true` and `height`. The responsive wrapper uses padding-based scaling that conflicts with fixed dimensions.
-5. **Rate limiting:** Vimeo API calls from the SDK are rate-limited. Cache video metadata instead of fetching repeatedly.
+Add new events as optional args to the existing component and wire them in its `setup`
+modifier (e.g. `player.on('timeupdate', …)` for real watch time). Don't create a second
+player component or call the Vimeo API directly from routes.

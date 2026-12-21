@@ -1,46 +1,113 @@
 ---
 name: ember-intl
-description: ember-intl internationalization reference — translation keys, ICU message format, pluralization, date/number formatting, and A3 i18n conventions
-version: 0.1.0
+description: ember-intl 8 reference for A3 — namespaced en-us translations (translations/en-us.yml + components/models/routes), key conventions (routes.<path>.title, models.<model>.attrs|actions|singular|plural), imported t/tKey/formatNumber helpers, the IntlService API, ICU messages, and @ember-intl/lint (pnpm lint:intl)
+version: 0.2.0
 ---
 
+# ember-intl in A3
 
-# ember-intl Reference
+A3 runs `ember-intl` 8 with one locale, `en-us`, which `app/routes/application.ts` sets via
+`this.intl.setLocale('en-us')`. Every user-facing string goes through a translation key, and it is
+the most-imported package in `app/`. Templates are strict-mode GTS, so helpers are **imported**. The
+dashed classic forms (`{{format-number}}`, `{{format-date}}`, `{{t-key}}`) don't resolve in GTS.
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file covers the rules you need for almost every change. For detail, open the one reference
+file that matches your task:
 
 | File | Covers |
 |------|--------|
-| `reference/02-icu-message-format-exhaustive-reference.md` | 1. ICU Message Format (Exhaustive Reference) |
-| `reference/03-template-helpers-exhaustive-reference.md` | 2. Template Helpers (Exhaustive Reference) |
-| `reference/04-translation-file-organization-in-a3.md` | 3. Translation File Organization in A3 |
-| `reference/05-programmatic-api-javascript-typescript.md` | 4. Programmatic API (JavaScript/TypeScript) |
-| `reference/06-locale-management.md` | 5. Locale Management |
-| `reference/07-linting-ember-intl-lint.md` | 6. Linting (`@ember-intl/lint`) |
-| `reference/08-common-a3-patterns.md` | 7. Common A3 Patterns |
-| `reference/09-advanced-patterns.md` | 8. Advanced Patterns |
-| `reference/10-quick-reference-card.md` | Quick Reference Card |
+| `reference/04-translation-file-organization-in-a3.md` | The four YAML files, how namespacing works, key conventions per namespace, adding keys |
+| `reference/03-template-helpers-exhaustive-reference.md` | Imported template helpers (`t`, `formatNumber`, `formatDate`, …), with their options |
+| `reference/05-programmatic-api-javascript-typescript.md` | `IntlService` in TS: `t`, `exists`, `formatNumber/Date`, `setLocale`, missing-translation hook |
+| `reference/02-icu-message-format-exhaustive-reference.md` | ICU syntax: arguments, `plural`, `select`, inline number/date, escaping, YAML quoting |
+| `reference/07-linting-ember-intl-lint.md` | `@ember-intl/lint` rules, `ember-intl.config.mjs`, dynamic keys and `ignores` |
+| `reference/08-common-a3-patterns.md` | Real A3 patterns: labels, enum `opts`, decorator keys, `tKey` maps, `htmlSafe` |
+| `reference/09-advanced-patterns.md` | Testing with intl, and the build pipeline (v1-compat and the dev reload watcher) |
 
-## Overview
+## The rules
 
-A3 uses ember-intl v8 for internationalization. This is the single most imported package in the entire A3 codebase, used across 855+ files. All user-facing strings MUST use translation keys — never hardcoded English text. ember-intl implements the ICU MessageFormat standard, providing pluralization, gender-aware text, number/date/time formatting, and rich argument interpolation.
+1. **Put the key in the right file.** Keys are namespaced by file (`wrapTranslationsWithNamespace: true`):
 
-The package provides:
-- Template helpers (`{{t}}`, `{{format-number}}`, `{{format-date}}`, `{{format-time}}`, `{{format-relative}}`, `{{format-list}}`)
-- A programmatic JavaScript/TypeScript API via the `intl` service
-- ICU MessageFormat parsing for complex message patterns
-- YAML-based translation file management
-- Locale-aware formatting for numbers, dates, times, and relative time
+   | File | Key prefix | Holds |
+   |---|---|---|
+   | `translations/en-us.yml` | none | shared words: `buttons.*`, `titles.*`, `notFound.*`, `errors.*`, `loading`, `areYouSure`, … |
+   | `translations/models/en-us.yml` | `models.` | `<model>.singular/plural`, `attrs.<attr>` (or `attrs.<attr>.label/placeholder/help/opts.<value>`), `actions.<action>.<success|error|confirm|loading>`, `alerts.*` |
+   | `translations/routes/en-us.yml` | `routes.` | per route path, e.g. `routes.admin.accounting.title`, `routes.authenticated.carriers.index.featured` |
+   | `translations/components/en-us.yml` | `components.` | per component path, e.g. `components.modals.contractExport.schema` |
 
----
-## Further Investigation
+   Path segments are camelCased (`knowledge-hub` → `knowledgeHub`). There's no `messages.*`
+   namespace and no per-feature top-level key. Don't create other locale files.
 
-- **ember-intl Docs**: https://ember-intl.github.io/ember-intl/
-- **ICU Message Format**: https://unicode-org.github.io/icu/userguide/format_parse/messages/
-- **ECMA-402 Intl API**: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl
-- **Unicode CLDR Plural Rules**: https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html
-- **ICU Number Skeletons**: https://unicode-org.github.io/icu/userguide/format_parse/numbers/skeletons.html
+2. **Import helpers in GTS**:
+   ```gts
+   import { formatNumber, t } from 'ember-intl';
+
+   <template>
+     {{t "routes.admin.accounting.title"}}
+     {{t "titles.create" model=(t "models.client.singular")}}
+     {{formatNumber amount style="currency" currency="USD"}}
+   </template>
+   ```
+   In app code only `t`, `tKey` and `formatNumber` are used as template helpers. Dates are usually shown
+   with the DS `timestamp` helper (see `taia-design-system`). `ember-intl` also exports
+   `formatDate`, `formatTime`, `formatRelativeTime`, `formatList`, `formatMessage`,
+   `formatDateRange`, and `formatDisplayName`.
+
+3. **Wrap a key that's stored rather than translated right away in `tKey()`**. That covers decorator args
+   and lookup maps:
+   ```ts
+   import { tKey } from 'ember-intl';
+
+   @action
+   @notify(
+     tKey('models.client.actions.save.success'),
+     tKey('models.client.actions.save.error'),
+   )
+   async save() { /* … */ }
+   ```
+   `tKey` returns its argument unchanged. It exists so `@ember-intl/lint` sees the literal key. See the
+   `ember-cli-flash` skill for the `@confirm/@loading/@notify` decorators.
+
+4. **Translate in TS with the service**, typed as `IntlService`:
+   ```ts
+   import { service } from '@ember/service';
+   import Component from '@glimmer/component';
+   import { type IntlService as Intl } from 'ember-intl';
+   import type FlashMessages from 'ember-cli-flash/services/flash-messages';
+
+   export default class CopyLink extends Component {
+     @service declare intl: Intl;
+     @service declare flashMessages: FlashMessages;
+
+     copied = () => {
+       // from app/components/tma/purl-send/external.gts
+       this.flashMessages.success(this.intl.t('routes.tma.purls.linkCopied'));
+     };
+   }
+   ```
+
+5. **Change the locale with `setLocale()`**, never by assigning `intl.locale`.
+
+6. **Avoid computed keys.** `{{t (concat "models.ticket.attrs.category.opts." category)}}` works at
+   runtime, but the linter can't see it. Prefer a `Record<Value, string>` of `tKey('…')` literals (see
+   `reference/08`). If you can't avoid it, list the concrete keys under `lintRules['no-unused-keys'].ignores` in
+   `ember-intl.config.mjs`.
+
+7. **Lint, don't guess.** `pnpm lint:intl` (`ember-intl-lint`) runs inside `pnpm lint`, which CI runs on
+   every non-draft PR. It fails on missing keys, unused keys, and messages whose ICU arguments differ
+   between locales. Per plugin policy you don't run it locally; CI verifies.
+
+## Quick ICU reminders
+
+- Argument: `goTo: Go to {route}` → `{{t "goTo" route=…}}`
+- Plural: `'{count, plural, one {# membership} other {# memberships}}'`. Quote any YAML value
+  that starts with `{` or contains `: `.
+- Inline HTML needs `htmlSafe=true` (`{{t "key" htmlSafe=true}}`). Only use it on trusted translation text.
+
+## Further investigation
+
+- `ember-intl.config.mjs`, `config/ember-intl.js`, `translations/**`, `app/routes/application.ts`
+- Installed API: `node_modules/ember-intl/declarations/index.d.ts`, `…/services/intl.d.ts`
+- https://ember-intl.github.io/ember-intl/

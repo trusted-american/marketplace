@@ -1,548 +1,243 @@
-# TAIA Design System — Full Component Signatures
+# @trusted-american/ember — component signatures
 
-Detailed args, blocks, and usage for every `@trusted-american/ember` component.
-Load this file only when you need an exact signature — the component *index* in the
-`taia-design-system` skill and the `design-system-writer` agent is usually enough.
+Transcribed from the installed declarations, A3 `master` @ `ed51c4f2dd` (DS **0.0.10**):
+`a3/node_modules/@trusted-american/ember/declarations/addon/**/*.d.ts`. If a version bump lands,
+re-check there first — the `.d.ts` wins over this file, and Glint (`ember-tsc` in CI's Lint job)
+fails the PR on any wrong arg. Read only the row you need.
 
-## Complete Component Catalog
+**Legend.** **Bold** = required. Every component spreads `...attributes` onto its *Element*, so
+`class="tw:…"`, `data-test-*`, `disabled=`, `placeholder=` go straight on it.
 
-### Layout Components
+- **Link args** (all optional; any of them turns the element into a link): `@route @model @query @href @isLocalHref`
+- **Form args** (every `Form*` field except Dropzone/Label/Help/Feedback/`*Input` sub-parts):
+  **`@label`** **`@id`** **`@requiredLabel`** `@isRequired @help @validLabel @invalidLabel @isInputOnly @size @errors`
+  (`@errors: { message: string }[]`, `@size: Size`). A3 always passes `@requiredLabel={{t "buttons.required"}}`.
+- `Color` = `'primary'|'secondary'|'success'|'danger'|'warning'|'info'|'upsell'`, `Size` = `'sm'|'lg'`
+  (both `import type { Color, Size } from '@trusted-american/core'`). Icons are FontAwesome
+  `IconDefinition` objects, never strings.
 
-#### Frame
+## Layout & navigation
+
+| Component | Args | Blocks / yields | Element · test hook |
+|---|---|---|---|
+| `Frame` | — | default | div |
+| `Main` | — | default yields `{ topHeader, body, footer }` | main · `data-test-main` |
+| `MainTopHeader` / `MainHeader` / `MainFooter` | — | default | HTMLElement · `data-test-main-top-header` / `-header` / `-footer` |
+| `MainBody` | `@isCentered` | default | HTMLElement · `data-test-main-body` |
+| `Aside` | **`@title @logo @route @isCollapsed @collapseLabel @onChange(isCollapsed)`** | `<:header>`, `<:default>` yields `{ item, group, title }`, `<:footerNav>` yields `{ item }`, `<:footer>` | · `data-test-aside` |
+| `AsideGroup` | **`@label @route`** `@icon` | default | a |
+| `AsideItem` | Link args, **`@label`** `@icon @count @trailingIcon @isDisabled` | default | a |
+| `AsideTitle` | **`@label`** | — | div |
+| `Nav` | `@isPills @isFill @isVertical @isStatic` | default yields `{ item }` | HTMLElement · `data-test-nav` |
+| `NavItem` | Link args, `@label @icon @count @trailingIcon @isDisabled` | default | a · `data-test-nav-item` |
+| `BreadcrumbTrail` | — (renders ember-breadcrumb-trail) | — | · `data-test-breadcrumb-trail`, `-item` |
+| `Link` / `AlertLink` | Link args, `@label @icon @isIconTrailing @isIconOnly` | default | a · `data-test-link` / `data-test-alert-link` |
+| `Pagination` | **`@nextButtonLabel @previousButtonLabel @viewingLabel @ofLabel @resultsLabel`** + either offset mode **`@page @pageSize @totalItems @onChange(page)`** or cursor mode **`@canNext @canPrevious @onNext @onPrevious`** | — | div · `data-test-pagination`, `data-test-previous`, `data-test-next` |
+
+## Actions
+
+| Component | Args | Blocks / yields | Element · test hook |
+|---|---|---|---|
+| `Button` | Link args, **`@label`** `@type` (default `"button"`; `"submit"` in forms) `@icon @isIconTrailing @isIconOnly @size @isOutline @isFullWidth @color` (default secondary) `@isLoading @count @isLabel @shortcut @isDisabled` | default (only rendered in `@isLabel` mode) | button / a / label · `data-test-button` |
+| `ButtonGroup` | `@size` | default yields `{ button }` | div · `data-test-button-group` |
+| `ButtonSet` | — | default yields `{ button }` | div · `data-test-button-set` |
+| `CloseButton` | **`@label`** | — | button · `data-test-close-button` |
+| `Copy` | **`@value`** `@container @delegateClickEvent @onSuccess @onError @isButton @isFullWidth` | default | button · `data-test-copy` |
+| `CopyBox` | **`@value`** | — | div · `data-test-copy-box` |
+| `Dropdown` | — (the `.dropdown-menu`; the trigger is a sibling with `{{dropdown}}`) | default yields `{ item, divider }` | div · `data-test-dropdown` |
+| `DropdownItem` | Link args, `@color @label @subtitle @icon @isIconHidden @shortcut @isDisabled` | default | HTMLElement · `data-test-dropdown-item` |
+| `DropdownHeader` | **`@label`** | — | h6 |
+| `DropdownDivider` | — | — | hr · `data-test-dropdown-divider` |
+
+`Button` notes: the label is `@label`, not block content. `@isLoading` disables the `<button>` and shows a
+spinner. `@isDisabled` only affects the link form (`@route`/`@href`); on a real `<button>` A3 passes the
+HTML attribute instead — `disabled={{@model.isSaving}}` (see `app/components/editor-toolbar.gts`).
+
+## Display & feedback
+
+| Component | Args | Blocks / yields | Element · test hook |
+|---|---|---|---|
+| `Alert` | `@color @icon`; closeable only with both **`@closeButtonLabel @onClose`** | `<:title>`, `<:default>` yields `{ link }` | div · `data-test-alert` |
+| `Avatar` | **`@id`** (seeds the identicon) **`@alt`** `@url @size` (number) | — | img · `data-test-avatar` |
+| `Badge` | `@label @color @icon @isPill @isLoading` — **no block** | — | HTMLElement · `data-test-badge` |
+| `Banner` | `@color` | default | HTMLElement · `data-test-banner` |
+| `FileType` | **`@name`** (file name; type is inferred) `@size` (FA `SizeProp`) | — | div · `data-test-file-type` |
+| `Heading` | **`@title`** `@subtitle @type` (eyebrow) `@identifier` (monospace, right) | default (rendered beside the title — put page actions here) | div · `data-test-heading` |
+| `Subheading` | **`@title`** | default | HTMLElement · `data-test-subheading` |
+| `Icon` | **`@icon`** `@color @isFixedWidth @size` (FA `SizeProp`) `@transform` | — | svg · `data-test-icon` |
+| `Placeholder` | **`@icon @title`** `@subtitle`; one button: **`@buttonLabel @onClick`**; two: also **`@secondaryButtonLabel @onSecondaryClick`** | — | HTMLElement · `data-test-placeholder`, `data-test-title`, `data-test-subtitle` |
+| `Progress` | — | default yields `{ bar }` | · `data-test-progress` |
+| `ProgressBar` | **`@value`** `@color @isLabeled @isStriped @isAnimated` | — | div · `data-test-progress-bar` |
+| `Ratio` | `@ratio` (`'1x1'|'4x3'|'16x9'|'21x9'`) | default | div · `data-test-ratio` |
+| `Skeleton` | — (size it with `class`) | — | · `data-test-skeleton` |
+| `Spinner` | **`@loadingLabel`** `@color` (Color or `'white'`) `@isLarge` | — | div · `data-test-spinner` |
+| `StatCard` | Link args, **`@label`** `@value @icon` | default | div · `data-test-stat-card` |
+| `Toast` | **`@closeButtonLabel`** `@color @onClose` | `<:title>`, `<:body>`, `<:buttons>` | · `data-test-toast` |
+| `ToastContainer` | — | default | div · `data-test-toast-container` |
+| `Calendar` | **`@events`** (`{ id?, title, start: Date, backgroundColor? }[]`) `@onSelect(event, info)` | — | div · `data-test-calendar` |
+
+## Containers & overlays
+
+| Component | Args | Blocks / yields | Element · test hook |
+|---|---|---|---|
+| `Card` | — | default yields `{ header, body, footer }` | div · `data-test-card` |
+| `CardHeader` / `CardBody` / `CardFooter` | — | default | div |
+| `Accordion` | `@isFlush @isAlwaysOpen` | default yields `{ item }` (accordion pre-bound) | div · `data-test-accordion` |
+| `AccordionItem` | `@isOpen` | default yields `{ button, body }` | div |
+| `AccordionButton` / `AccordionBody` | (`button`: `@isOpen`) | default | button / div |
+| `Collapse` | `@isHorizontal` | default | div · `data-test-collapse` — give it an `id` and toggle it with `{{collapse "that-id"}}` |
+| `Modal` | **`@title @closeButtonLabel @onClose`** `@size` (`'sm'|'lg'|'xl'`) `@isStatic @isKeyboard @isFocus @isFullscreen @hideClose` | `<:default>` and `<:footer>` each yield `close()` | div · `data-test-modal` |
+| `Flyout` | **`@title @closeButtonLabel @onClose`** | `<:default>`, `<:footer>` | div · `data-test-flyout` |
+| `ListGroup` | `@isFlush @isNumbered @isHorizontal @color` | default yields `{ item }` | ul · `data-test-list-group` |
+| `ListGroupItem` | Link args, `@isAction` | default | a / li |
+
+`Modal` and `Flyout` have **no `@isOpen`**: they open when inserted and call `@onClose` once hidden.
+Mount them inside `{{#if this.isOpen}}` and clear the flag in `@onClose`.
+
+## Data
+
+| Component | Args | Blocks / yields | Element · test hook |
+|---|---|---|---|
+| `Table<T>` | **`@data`** + **`@nextButtonLabel @previousButtonLabel @viewingLabel @ofLabel @resultsLabel`**; `@isSortable @pagination` (`'local'|'cursor'|'offset'`) `@canNext @canPrevious @page @totalItems @onNext @onPrevious @onChangePage` | default yields `{ header, body, footer, tfoot, paginationData, actions }` (ember-yeti-table: `header` yields `column` with `@prop @sortable @sort @visible`; `body` yields `row` and each record; `row` yields `cell`) | div · `data-test-table` |
+| `BasicTable` | `@isSmall @isBordered` | default (write `<thead>/<tbody>` yourself) | table · `data-test-basic-table` |
+| `PropertyList` | **`@noLabel @copyLabel @copiedLabel`** `@title @isHorizontal` | default yields `{ item }` (labels pre-bound) | div · `data-test-property-list` |
+| `PropertyListItem` | **`@value @label`** `@help @isStatic` (+ the three labels when used standalone) | `<:default>` (custom value), `<:trailing>` | HTMLElement |
+| `ListFilter<T>` | **`@predicates @label @onChange(key, value)`** + required labels **`@clearLabel @doneLabel @modeLabel @inTheLastLabel @equalsLabel @betweenLabel @isAfterLabel @isAfterOrOnLabel @isBeforeLabel @isBeforeOrOnLabel @valueLabel @valueALabel @valueBLabel @andLabel @daysLabel @monthsLabel @requiredLabel @chooseLabel @searchLabel`**; optional `@loadingLabel @noResultsLabel @typeToSearchLabel` | — | · `data-test-list-filter` (+ `-dropdown`, `-option`, `data-test-clear`, `data-test-done`, `data-test-predicate-toggle`, `data-test-predicate-value`, `data-test-mode`) |
+| `ListSort<T>` | **`@sortBy @sortAscending @options @label @highToLowLabel @lowToHighLabel @onChange(sortBy, sortAscending)`** | — | · `data-test-list-sort` (+ `-dropdown`, `data-test-sort-by`, `data-test-sort-ascending-true/false`) |
+| `ListAttributes<T>` | **`@presets @options @selected @label @onChange(selected)`** | — | · `data-test-preset`, `data-test-option` |
+
+`Predicate<T>` (`components/list-filter`) is a union: `{ type?: 'single', options, value, isClearable? }`,
+`{ type: 'multi', options, value: T[], isSearchable? }`, `{ type: 'search', search(query), value, valueLabel?, … }`,
+`{ type: 'search', isMultiple: true, search, value: T[], valueOptions? }`, `{ type: 'string', value }`,
+`{ type: 'date', value: DateRangeQueryParam }` — each also has **`label`** and **`key`**. In A3 you rarely
+render `ListFilter`/`ListSort`/`ListAttributes` directly: `app/components/list-toolbar.gts` wraps all three
+with the labels filled in.
+
+## Forms
+
+All take **Form args** (above) unless noted. `@onChange` receives the *value*, not the event.
+
+| Component | Value args | Extras | Element · test hook |
+|---|---|---|---|
+| `FormInput` | **`@value`** (`string \| null \| undefined`) **`@onChange(string)`** `@type` | blocks: `<:default>` (input-group prefix), `<:actions>` (appended) | input · `data-test-form-input` |
+| `FormTextarea` | **`@value @onChange(string)`** | — | textarea · `data-test-form-textarea` |
+| `FormNumberInput` | **`@value`** (`number \| null`) **`@onChange(number \| null)`** `@type` (`'number'|'range'`) | — | input · `data-test-form-number-input` |
+| `FormPhoneInput` | **`@value @onChange(string \| null)`** | — | input · `data-test-form-phone-input` |
+| `FormDateInput` | **`@value`** (`Date \| null`) **`@onChange(Date \| null)`** `@type` (`'date'|'month'`) `@min @max @isLocalTimeZone` | — | input |
+| `FormTimeInput` | **`@value`** (`Date \| null`) **`@onChange(Date \| null)`** | — | input · `data-test-form-time-input` |
+| `FormCheck` | **`@value`** (`boolean \| null`) **`@onChange(boolean)`** `@isInline @isSwitch` | — | input · `data-test-form-check` |
+| `FormSelect<T>` | **`@options`** (`T`, `{ value, label }` or `{ groupLabel, options }`) **`@selected @onChange(T)`** `@chooseLabel` | `T` is a primitive | select · `data-test-form-select` |
+| `FormRadio<T>` | **`@options`** (`{ value, label, help? }[]`) **`@selected @onChange(T)`** `@isInline` | — | input |
+| `FormRadioButton<T>` | **`@options`** (`{ value, label, color? }[]`) **`@selected @onChange(T)`** | — | div |
+| `FormRadioCard<T>` | **`@options`** (`{ value, label, help?, imgUrl?, icon? }[]`) **`@selected @onChange(T)`** | — | div |
+| `FormPowerSelect<T>` | **`@selected @chooseLabel @searchLabel @onChange(T)`**; `@options` or `@search(query)`; `@searchField @matcher @isClearable @isDisabled @verticalPosition @loadingLabel @noResultsLabel @typeToSearchLabel @onCreate(query)` | default block yields each option | HTMLElement · `data-test-form-power-select` |
+| `FormPowerSelectMultiple<T>` | **`@selected`** (`T[]`) **`@chooseLabel @onChange(T[])`** — no `@searchLabel`; otherwise as above | default block yields each option | · `data-test-form-power-select-multiple` |
+| `FormFileInput` | **`@onChange(file: File)`** | — | input · `data-test-form-file-input` |
+| `FormFileDropzone` | *not* Form args: **`@titleLabel @subtitleLabel @activeTitleLabel @onCreate(file: File)`** `@accept @multiple` | — | · `data-test-form-file-dropzone` |
+| `FormHtmlInput` (TipTap) | **`@value`** (`string \| null`) **`@onChange(string)`** + **`@editorLabel @codeLabel @boldButtonLabel @italicButtonLabel @strikeButtonLabel @headingButtonLabel @paragraphButtonLabel @quoteButtonLabel @numberedListButtonLabel @unorderedListButtonLabel @codeButtonLabel`** | — | · `data-test-editor`, `data-test-code` |
+| `FormMarkdownInput` | **`@value @onChange(string)`** + **`@writeLabel @previewLabel @headingLabel @boldLabel @italicLabel @codeLabel @linkLabel @numberedListLabel @unorderedListLabel`** | — | textarea · `data-test-write`, `data-test-preview` |
+| `FormLabel` | *not* Form args: **`@label @for @requiredLabel`** `@isRequired @isCheck` | — | label · `data-test-form-label` |
+| `FormHelp` | **`@label`** | — | div · `data-test-form-help` |
+| `FormFeedback` | **`@validLabel @invalidLabel`** (both may be `undefined`) | — | div · `data-test-form-feedback` |
+| `FormCheckInput` | **`@value @label @id @onChange(boolean)`** `@isRequired @isInputOnly` (bare checkbox) | — | input |
+| `FormRadioInput` | **`@checked @name @id`** `@isRequired` (bare radio) | — | input |
+
+Types for forms: `import type { Option } from '@trusted-american/ember/components/form/select'`,
+`import type { Group } from '@trusted-american/ember/components/form/power-select'`,
+`import type { FormInputArgs } from '@trusted-american/ember/components/form/input'`.
+
+## Helpers, modifiers, utils
+
+All are **default exports** of their module and **named exports of the barrel**:
+`import { timestamp, fromNow, fileSize, theme, tooltip, dropdown, collapse } from '@trusted-american/ember'`.
+
+| Name | Signature | Real A3 invocation |
+|---|---|---|
+| `timestamp` helper | `(date, { utc?, format?: 'date'\|'time'\|'numberDate'\|'year'\|'full' })` | `{{timestamp @model.effectiveAt utc=true format="numberDate"}}`, `{{timestamp @model.createdAt}}` |
+| `fromNow` helper | `(date, { isCompact? })` | `{{fromNow client.createdAt}}` |
+| `fileSize` helper | `(bytes: number)` | `{{fileSize file.size}}` |
+| `theme` helper | `(theme: 'light' \| 'dark')` → sets the Bootstrap theme | `{{theme this.theme}}` (`import type { Theme } from '@trusted-american/ember/helpers/theme'`) |
+| `tooltip` modifier | positional **title** + named Bootstrap `Tooltip.Options` + `onShow/onShown/onHide/onHidden` | `{{tooltip (t "components.accessDenied.subtitle")}}`, `{{tooltip (t "routes.tma.expandMenu") trigger="hover"}}` |
+| `dropdown` modifier | no positional; named Bootstrap `Dropdown.Options` + callbacks; put it on the trigger right before `<Dropdown>` | `{{dropdown}}`, `{{dropdown autoClose="outside"}}` |
+| `collapse` modifier | optional positional target **id** (no `#`) | `<button {{collapse "filters"}}>` + `<Collapse id="filters">` |
+| `checkValidity` util | method decorator: `preventDefault()`s the submit event and only calls the method when `form.checkValidity()` passes (else adds `was-validated`) | `import checkValidity from '@trusted-american/ember/utils/check-validity'` — used by `app/components/form.gts` |
+| `fileType` util | `(name: string) => 'image'\|'audio'\|'pdf'\|'csv'\|'zip'\|'word'\|'excel'\|'outlook'\|null` | `import fileType from '@trusted-american/ember/utils/file-type'` |
+| `isValidDate` util | `(value: unknown) => boolean` | `import isValidDate from '@trusted-american/ember/utils/is-valid-date'` |
+
+## Tokens (CSS)
+
+From `addon/styles/design-system.css` (`:root`) — these are **Bootstrap variables the DS overrides or adds**;
+there are no `--ds-*` variables:
+
+| Variable | Value |
+|---|---|
+| `--bs-border-radius` | `0.5rem` |
+| `--bs-disabled` | `#adb5bd` |
+| `--bs-upsell` | `var(--bs-purple)` |
+| `--bs-upsell-text-emphasis` / `--bs-upsell-bg-subtle` / `--bs-upsell-border-subtle` | `#2c1a4d` / `#e2d9f3` / `#c5b3e6` |
+
+Matching utility classes: `.text-disabled`, `.bg-disabled`, `.text-bg-disabled`, `.text-upsell`, `.bg-upsell`,
+`.text-bg-upsell`, `.alert-upsell`, `.btn-upsell`. A3 uses `text-disabled` for "no value" text
+(`app/components/maybe-empty.gts`, `app/components/empty.gts`).
+
+## Real A3 usage to copy
+
 ```gts
-import Frame from '@trusted-american/ember/components/frame';
-<Frame>{{! Wraps entire app }}</Frame>
-```
-
-#### Main (5 sub-components)
-```gts
-import Main from '@trusted-american/ember/components/main';
-import MainHeader from '@trusted-american/ember/components/main/header';
-import MainTopHeader from '@trusted-american/ember/components/main/top-header';
-import MainBody from '@trusted-american/ember/components/main/body';
-import MainFooter from '@trusted-american/ember/components/main/footer';
-
-<Main>
-  <MainTopHeader>Top bar</MainTopHeader>
-  <MainHeader>Page header</MainHeader>
-  <MainBody>Content</MainBody>
-  <MainFooter>Footer</MainFooter>
-</Main>
-```
-
-#### Aside / Sidebar (4 sub-components)
-```gts
-import Aside from '@trusted-american/ember/components/aside';
-import AsideGroup from '@trusted-american/ember/components/aside/group';
-import AsideItem from '@trusted-american/ember/components/aside/item';
-import AsideTitle from '@trusted-american/ember/components/aside/title';
-
-<Aside>
-  <AsideTitle>Navigation</AsideTitle>
-  <AsideGroup>
-    <AsideItem @active={{true}}>Dashboard</AsideItem>
-    <AsideItem>Clients</AsideItem>
-  </AsideGroup>
-</Aside>
-```
-
-### Display Components
-
-#### Alert
-```gts
-import Alert from '@trusted-american/ember/components/alert';
-import AlertLink from '@trusted-american/ember/components/alert/link';
-
-<Alert @color="success">Record saved! <AlertLink @href="/view">View it</AlertLink></Alert>
-<Alert @color="danger">Something went wrong.</Alert>
-<Alert @color="warning">Please review your input.</Alert>
-<Alert @color="info">New updates available.</Alert>
-```
-
-#### Avatar
-```gts
-import Avatar from '@trusted-american/ember/components/avatar';
-
-<Avatar @name="John Doe" @size="lg" />
-{{! Generates identicon from name if no image provided }}
-```
-
-#### Badge
-```gts
-import Badge from '@trusted-american/ember/components/badge';
-
-<Badge @color="success">Active</Badge>
-<Badge @color="danger">Cancelled</Badge>
-<Badge @color="warning">Pending</Badge>
-<Badge @color="upsell">Premium</Badge>
-```
-
-#### Banner
-```gts
-import Banner from '@trusted-american/ember/components/banner';
-
-<Banner @color="info">System maintenance scheduled for tonight.</Banner>
-```
-
-#### Button
-```gts
-import Button from '@trusted-american/ember/components/button';
-
-<Button @color="primary" {{on "click" this.save}}>Save</Button>
-<Button @color="danger" @size="sm">Delete</Button>
-<Button @color="success" @loading={{this.saveTask.isRunning}}>Saving...</Button>
-<Button @color="secondary" @outline={{true}}>Cancel</Button>
-```
-
-#### ButtonGroup & ButtonSet
-```gts
-import ButtonGroup from '@trusted-american/ember/components/button-group';
-import ButtonSet from '@trusted-american/ember/components/button-set';
-
-<ButtonGroup>
-  <Button @color="primary">Left</Button>
-  <Button @color="primary">Right</Button>
-</ButtonGroup>
-```
-
-#### Card (4 sub-components)
-```gts
-import Card from '@trusted-american/ember/components/card';
-import CardHeader from '@trusted-american/ember/components/card/header';
-import CardBody from '@trusted-american/ember/components/card/body';
-import CardFooter from '@trusted-american/ember/components/card/footer';
-
-<Card @hoverable={{true}}>
-  <CardHeader>Title</CardHeader>
-  <CardBody>Content here</CardBody>
-  <CardFooter>Footer actions</CardFooter>
-</Card>
-```
-
-#### Heading & Subheading
-```gts
-import Heading from '@trusted-american/ember/components/heading';
-import Subheading from '@trusted-american/ember/components/subheading';
-
-<Heading @subtitle="Optional subtitle">Page Title</Heading>
-<Subheading>Section Title</Subheading>
-```
-
-#### Icon
-```gts
-import Icon from '@trusted-american/ember/components/icon';
-
-<Icon @icon="check" @color="success" />
-<Icon @icon="times" @color="danger" />
-<Icon @icon="spinner" @spin={{true}} />
-```
-
-#### Modal
-```gts
-import Modal from '@trusted-american/ember/components/modal';
-
-<Modal @isOpen={{this.showModal}} @onClose={{this.closeModal}} @title="Confirm Action">
-  <p>Are you sure?</p>
-  <Button @color="danger" {{on "click" this.confirm}}>Confirm</Button>
-</Modal>
-```
-
-#### Spinner
-```gts
-import Spinner from '@trusted-american/ember/components/spinner';
-
-<Spinner @color="primary" @size="lg" />
-<Spinner @loading={{true}} />
-```
-
-#### StatCard
-```gts
-import StatCard from '@trusted-american/ember/components/stat-card';
-
-<StatCard @label="Total Enrollments" @value="1,234" />
-<StatCard @label="Revenue" @value="$45,678" />
-```
-
-#### Placeholder (Empty State)
-```gts
-import Placeholder from '@trusted-american/ember/components/placeholder';
-
-<Placeholder @icon="inbox" @message="No enrollments found" @buttonLabel="Create One" @onButtonClick={{this.create}} />
-```
-
-#### Toast & ToastContainer
-```gts
-import Toast from '@trusted-american/ember/components/toast';
-import ToastContainer from '@trusted-american/ember/components/toast-container';
-
-<ToastContainer>
-  <Toast @color="success" @onDismiss={{this.dismiss}}>Saved!</Toast>
-</ToastContainer>
-```
-
-### Navigation Components
-
-#### Nav
-```gts
-import Nav from '@trusted-american/ember/components/nav';
-import NavItem from '@trusted-american/ember/components/nav/item';
-
-<Nav>
-  <NavItem @active={{true}}>Tab 1</NavItem>
-  <NavItem>Tab 2</NavItem>
-</Nav>
-```
-
-#### BreadcrumbTrail
-```gts
-import BreadcrumbTrail from '@trusted-american/ember/components/breadcrumb-trail';
-
-<BreadcrumbTrail />
-{{! Automatically renders breadcrumbs from route hierarchy }}
-```
-
-#### Link
-```gts
-import Link from '@trusted-american/ember/components/link';
-
-<Link @href="/clients">View All Clients</Link>
-```
-
-### Data Display Components
-
-#### Table & BasicTable
-```gts
-import Table from '@trusted-american/ember/components/table';
-import BasicTable from '@trusted-american/ember/components/basic-table';
-
-<Table>
-  {{! Full-featured table with sorting, filtering }}
-</Table>
-
-<BasicTable @columns={{this.columns}} @rows={{this.rows}} />
-```
-
-#### PropertyList
-```gts
-import PropertyList from '@trusted-american/ember/components/property-list';
-import PropertyListItem from '@trusted-american/ember/components/property-list/item';
-
-<PropertyList>
-  <PropertyListItem @key="Name" @value={{@model.name}} />
-  <PropertyListItem @key="Email" @value={{@model.email}} />
-  <PropertyListItem @key="Status">
-    <Badge @color="success">Active</Badge>
-  </PropertyListItem>
-</PropertyList>
-```
-
-#### ListGroup
-```gts
-import ListGroup from '@trusted-american/ember/components/list-group';
-```
-
-#### Pagination
-```gts
-import Pagination from '@trusted-american/ember/components/pagination';
-
-<Pagination @page={{this.page}} @totalPages={{this.totalPages}} @onChange={{this.changePage}} />
-```
-
-### Interactive Components
-
-#### Accordion
-```gts
-import Accordion from '@trusted-american/ember/components/accordion';
-import AccordionItem from '@trusted-american/ember/components/accordion/item';
-import AccordionButton from '@trusted-american/ember/components/accordion/button';
-import AccordionBody from '@trusted-american/ember/components/accordion/body';
-
-<Accordion>
-  <AccordionItem>
-    <AccordionButton>Section 1</AccordionButton>
-    <AccordionBody>Content for section 1</AccordionBody>
-  </AccordionItem>
-</Accordion>
-```
-
-#### Collapse
-```gts
-import Collapse from '@trusted-american/ember/components/collapse';
-
-<Collapse @isOpen={{this.isOpen}}>
-  <p>Collapsible content</p>
-</Collapse>
-```
-
-#### Dropdown (4 sub-components)
-```gts
-import Dropdown from '@trusted-american/ember/components/dropdown';
-import DropdownItem from '@trusted-american/ember/components/dropdown/item';
-import DropdownDivider from '@trusted-american/ember/components/dropdown/divider';
-import DropdownHeader from '@trusted-american/ember/components/dropdown/header';
-
-<Dropdown @label="Actions">
-  <DropdownHeader>Options</DropdownHeader>
-  <DropdownItem {{on "click" this.edit}}>Edit</DropdownItem>
-  <DropdownItem {{on "click" this.duplicate}}>Duplicate</DropdownItem>
-  <DropdownDivider />
-  <DropdownItem {{on "click" this.delete}} class="text-danger">Delete</DropdownItem>
-</Dropdown>
-```
-
-#### Flyout
-```gts
-import Flyout from '@trusted-american/ember/components/flyout';
-
-<Flyout @isOpen={{this.showFlyout}} @onClose={{this.closeFlyout}}>
-  Flyout panel content
-</Flyout>
-```
-
-#### CopyBox
-```gts
-import CopyBox from '@trusted-american/ember/components/copy-box';
-
-<CopyBox @value="https://example.com/share/abc123" />
-{{! Shows input with copy-to-clipboard button }}
-```
-
-#### Copy
-```gts
-import Copy from '@trusted-american/ember/components/copy';
-
-<Copy @value={{@model.id}}>Copy ID</Copy>
-```
-
-### Form Components (16+)
-
-#### Text Input
-```gts
-import FormInput from '@trusted-american/ember/components/form/input';
-
+// app/components/editors/carrier-fact.gts — a form field
 <FormInput
-  @label="First Name"
-  @value={{@model.firstName}}
-  @onChange={{fn (mut @model.firstName)}}
-  @required={{true}}
-  @error={{this.errors.firstName}}
-  @help="Enter your legal first name"
-  @size="lg"
+  @value={{@model.question}}
+  @label={{t "models.carrierFact.attrs.question"}}
+  @id="question"
+  @isRequired={{true}}
+  @requiredLabel={{t "buttons.required"}}
+  @onChange={{fn (mut @model.question)}}
+  data-test-question
 />
-```
 
-#### Select
-```gts
-import FormSelect from '@trusted-american/ember/components/form/select';
-
-<FormSelect
-  @label="Status"
-  @value={{@model.status}}
-  @onChange={{fn (mut @model.status)}}
-  @options={{this.statusOptions}}
-  @required={{true}}
-/>
-```
-
-#### Textarea
-```gts
-import FormTextarea from '@trusted-american/ember/components/form/textarea';
-
-<FormTextarea
-  @label="Notes"
-  @value={{@model.notes}}
-  @onChange={{fn (mut @model.notes)}}
-  @rows={{4}}
-/>
-```
-
-#### Checkbox
-```gts
-import FormCheck from '@trusted-american/ember/components/form/check';
-
-<FormCheck
-  @label="I agree to the terms"
-  @checked={{@model.agreed}}
-  @onChange={{fn (mut @model.agreed)}}
-/>
-```
-
-#### Radio Buttons
-```gts
-import FormRadio from '@trusted-american/ember/components/form/radio';
-import FormRadioButton from '@trusted-american/ember/components/form/radio-button';
-import FormRadioCard from '@trusted-american/ember/components/form/radio-card';
-
-<FormRadio @label="Plan Type" @value={{@model.planType}} @onChange={{fn (mut @model.planType)}}>
-  <FormRadioButton @value="individual">Individual</FormRadioButton>
-  <FormRadioButton @value="family">Family</FormRadioButton>
-</FormRadio>
-
-{{! Card-style radio for visual selection }}
-<FormRadioCard @value="premium" @selected={{eq @model.tier "premium"}}>
-  <h5>Premium Plan</h5>
-  <p>Full coverage</p>
-</FormRadioCard>
-```
-
-#### Date Input
-```gts
-import FormDateInput from '@trusted-american/ember/components/form/date-input';
-
-<FormDateInput @label="Effective Date" @value={{@model.effectiveDate}} @onChange={{fn (mut @model.effectiveDate)}} />
-```
-
-#### Time Input
-```gts
-import FormTimeInput from '@trusted-american/ember/components/form/time-input';
-
-<FormTimeInput @label="Appointment Time" @value={{@model.time}} @onChange={{fn (mut @model.time)}} />
-```
-
-#### Phone Input
-```gts
-import FormPhoneInput from '@trusted-american/ember/components/form/phone-input';
-
-<FormPhoneInput @label="Phone" @value={{@model.phone}} @onChange={{fn (mut @model.phone)}} />
-```
-
-#### Number Input
-```gts
-import FormNumberInput from '@trusted-american/ember/components/form/number-input';
-
-<FormNumberInput @label="Premium Amount" @value={{@model.premium}} @onChange={{fn (mut @model.premium)}} @step={{0.01}} />
-```
-
-#### File Upload
-```gts
-import FormFileInput from '@trusted-american/ember/components/form/file-input';
-import FormFileDropzone from '@trusted-american/ember/components/form/file-dropzone';
-
-<FormFileInput @label="Upload Document" @accept="application/pdf" @onFileAdded={{this.handleFile}} />
-<FormFileDropzone @onFileAdded={{this.handleFile}}>
-  Drop files here
-</FormFileDropzone>
-```
-
-#### Rich Text (HTML Input via TipTap)
-```gts
-import FormHtmlInput from '@trusted-american/ember/components/form/html-input';
-
-<FormHtmlInput @label="Description" @value={{@model.description}} @onChange={{fn (mut @model.description)}} />
-```
-
-#### Markdown Input
-```gts
-import FormMarkdownInput from '@trusted-american/ember/components/form/markdown-input';
-
-<FormMarkdownInput @label="Notes" @value={{@model.notes}} @onChange={{fn (mut @model.notes)}} />
-```
-
-#### Power Select (Advanced Dropdown)
-```gts
-import FormPowerSelect from '@trusted-american/ember/components/form/power-select';
-import FormPowerSelectMultiple from '@trusted-american/ember/components/form/power-select-multiple';
-
+// app/components/editors/carrier-product.gts — a belongsTo picker
 <FormPowerSelect
-  @label="Carrier"
-  @options={{this.carriers}}
-  @selected={{@model.carrier}}
-  @onChange={{fn (mut @model.carrier)}}
-  @searchEnabled={{true}}
+  @options={{@carriers}}
+  @selected={{@model.carrier.content}}
+  @label={{t "models.carrier.singular"}}
+  @id="carrier"
+  @requiredLabel={{t "buttons.required"}}
+  @searchField="name"
+  @chooseLabel={{t "buttons.choose"}}
+  @searchLabel={{t "buttons.search"}}
+  @onChange={{fn @model.setBelongsTo "carrier"}}
+  data-test-carrier
   as |carrier|
 >
   {{carrier.name}}
 </FormPowerSelect>
 
-<FormPowerSelectMultiple
-  @label="Tags"
-  @options={{this.tags}}
-  @selected={{@model.tags}}
-  @onChange={{fn (mut @model.tags)}}
-  as |tag|
->
-  {{tag.name}}
-</FormPowerSelectMultiple>
+// condensed from app/components/actions-button.gts + app/components/dropdowns/carrier-file.gts
+// (there `@onEdit`/`@onDelete` are optional, so the real file guards them with `(if @onEdit … noop)`)
+<Button @label={{t "buttons.actions"}} @icon={{faAngleDown}} @isIconTrailing={{true}} @color="primary" {{dropdown}} />
+<Dropdown as |dropdown|>
+  <dropdown.item @label={{t "buttons.edit"}} data-test-edit {{on "click" (fn @onEdit @model)}} />
+  <dropdown.divider />
+  <dropdown.item @label={{t "buttons.delete"}} @color="danger" data-test-delete {{on "click" (fn @onDelete @model)}} />
+</Dropdown>
+
+// app/components/modals/google-review.gts — modal mounted by a condition
+{{#if this.currentUser.user.preference.promptReview}}
+  <Modal
+    @title={{t "components.modals.googleReview.title"}}
+    @closeButtonLabel={{t "buttons.close"}}
+    @onClose={{this.rejectReview}}
+  >
+    <:default>{{t "components.modals.googleReview.body" title=(t "app.name")}}</:default>
+    <:footer>
+      <Button @label={{t "components.modals.googleReview.title"}} @color="primary" @href={{t "business.reviewURL"}} />
+    </:footer>
+  </Modal>
+{{/if}}
+
+// app/components/viewers/mailer-order.gts — key/value view
+<PropertyList @noLabel={{t "no"}} @copyLabel={{t "buttons.copy"}} @copiedLabel={{t "buttons.copied"}} as |list|>
+  <list.item @value={{@model.locations}} @label={{t "models.mailerOrder.attrs.locations.label"}} />
+</PropertyList>
 ```
 
-#### Form Label, Help, and Feedback
-```gts
-import FormLabel from '@trusted-american/ember/components/form/label';
-import FormHelp from '@trusted-american/ember/components/form/help';
-import FormFeedback from '@trusted-american/ember/components/form/feedback';
-
-<FormLabel @required={{true}}>Email Address</FormLabel>
-<FormHelp>We'll never share your email.</FormHelp>
-<FormFeedback @type="error">Email is required.</FormFeedback>
-```
-
-### Utility Components
-
-#### Progress
-```gts
-import Progress from '@trusted-american/ember/components/progress';
-import ProgressBar from '@trusted-american/ember/components/progress/bar';
-
-<Progress>
-  <ProgressBar @value={{75}} @color="success" />
-</Progress>
-```
-
-#### Ratio
-```gts
-import Ratio from '@trusted-american/ember/components/ratio';
-
-<Ratio @ratio="16x9">
-  <iframe src="..."></iframe>
-</Ratio>
-```
-
-#### Skeleton (Loading Placeholder)
-```gts
-import Skeleton from '@trusted-american/ember/components/skeleton';
-
-<Skeleton />
-{{! Renders animated placeholder while content loads }}
-```
-
-#### FileType
-```gts
-import FileType from '@trusted-american/ember/components/file-type';
-
-<FileType @type="pdf" />
-<FileType @type="xlsx" />
-```
-
-#### Calendar
-```gts
-import Calendar from '@trusted-american/ember/components/calendar';
-
-<Calendar @events={{this.events}} @onEventClick={{this.handleEventClick}} />
-{{! Powered by FullCalendar }}
-```
-
-### Helpers
-
-```gts
-import { theme } from '@trusted-american/ember/helpers/theme';
-import { fileSize } from '@trusted-american/ember/helpers/file-size';
-import { fromNow } from '@trusted-american/ember/helpers/from-now';
-import { timestamp } from '@trusted-american/ember/helpers/timestamp';
-
-{{theme "light"}}                          {{! Sets Bootstrap theme }}
-{{file-size 1048576}}                      {{! "1 MB" }}
-{{from-now @model.createdAt}}              {{! "2 hours ago" }}
-{{timestamp @model.createdAt "MMM D, YYYY"}} {{! "Jan 15, 2024" }}
-```
-
-### Modifiers
-
-```gts
-import collapse from '@trusted-american/ember/modifiers/collapse';
-import dropdown from '@trusted-american/ember/modifiers/dropdown';
-import tooltip from '@trusted-american/ember/modifiers/tooltip';
-
-<div {{collapse @isOpen}}>Collapsible content</div>
-<button {{dropdown onShow=this.onShow onHide=this.onHide}}>Toggle</button>
-<span {{tooltip "Helpful info" placement="top"}}>Hover me</span>
-```
+For a full `Table` with cursor pagination copy `app/components/lists/brand.gts` (extends `./-list`).

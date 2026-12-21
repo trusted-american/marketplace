@@ -8,32 +8,26 @@ controllers, components, other services).
 
 ### 4.2 Declaring a Service
 
-```typescript
-// app/services/my-service.ts
+```ts
+// app/services/chart-theme.ts
 import Service from '@ember/service';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
+import type { Theme } from '@trusted-american/ember/helpers/theme';
+import localStorage from 'ember-local-storage-decorator';
 
-export default class MyService extends Service {
-  @tracked isLoading = false;
-  @tracked data: SomeType[] = [];
+export default class ChartThemeService extends Service {
+  @localStorage theme: Theme = 'light';
+}
 
-  @action
-  async fetchData(): Promise<void> {
-    this.isLoading = true;
-    try {
-      this.data = await fetch('/api/data').then(r => r.json());
-    } finally {
-      this.isLoading = false;
-    }
-  }
-
-  willDestroy(): void {
-    super.willDestroy();
-    // Clean up subscriptions, timers, etc.
+declare module '@ember/service' {
+  interface Registry {
+    'chart-theme': ChartThemeService;
   }
 }
 ```
+
+Every A3 service registers itself in the `@ember/service` `Registry` at the bottom of its
+file. Methods are plain methods or arrow fields; services that call `onCall` functions wrap
+`httpsCallable` in a private helper (see `app/services/tma-groups.ts`).
 
 ### 4.3 Service Lifecycle
 
@@ -48,41 +42,38 @@ export default class MyService extends Service {
 on a service are shared across every route and component. Changing a tracked
 property on a service triggers re-render in EVERY template that reads it.
 
-```typescript
-// Setting state in one component...
-this.currentUser.selectedClient = client;
-
-// ...is immediately visible in every other component reading it:
-// <template>{{this.currentUser.selectedClient.name}}</template>
+```ts
+// open-ticket-count keeps @tracked counts that the admin and TMA admin sidebars both read;
+// updating them on the service re-renders every consumer.
+@service declare openTicketCount: OpenTicketCount;
 ```
 
 ### 4.4 Injecting a Service
 
-```typescript
+```ts
+import type RouterService from '@ember/routing/router-service';
 import { service } from '@ember/service';
+import Component from '@glimmer/component';
+import type CurrentUser from 'a3/services/current-user';
+import type Store from 'a3/services/store';
+import type FlashMessages from 'ember-cli-flash/services/flash-messages';
+import type Abilities from 'ember-can/services/abilities';
+import { type IntlService as Intl } from 'ember-intl';
 
-export default class MyComponent extends Component {
-  // Standard injection — service name matches property name
-  @service declare store: StoreService;
-  @service declare session: SessionService;
+export default class Example extends Component {
   @service declare router: RouterService;
-  @service declare intl: IntlService;
-
-  // When the service name differs from the property name
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-  @service('current-user') declare currentUser: CurrentUserService;
-
-  // The service is lazily instantiated on first property access
-  doSomething() {
-    // First access of this.store creates the store service instance
-    return this.store.findAll('client');
-  }
+  @service declare store: Store;
+  @service declare currentUser: CurrentUser;   // 'current-user' resolved from camelCase
+  @service declare flashMessages: FlashMessages;
+  @service declare intl: Intl;
+  @service declare abilities: Abilities;
 }
 ```
 
-**`declare` keyword:** Required in TypeScript. It tells TS that the property
-is defined by the decorator, not as a class field (which would shadow the
-injected value).
+A3 relies on the camelCase → dasherized name mapping; an explicit name appears only when the
+property is named differently (`@service('search') declare searchService: Search;`). `declare` is required so the class field doesn't shadow the
+injection. Outside the DI graph (e.g. a decorator), use
+`getOwner(this)!.lookup('service:intl')` as `app/utils/form-decorators.ts` does.
 
 ### 4.5 Lazy Instantiation Detail
 
@@ -112,31 +103,23 @@ export default class WebSocketService extends Service {
 
 ### 4.6 Key A3 Services
 
-| Service | Injection Name | Purpose |
+| Injection | Type import | Purpose |
 |---|---|---|
-| WarpDrive Store | `store` | Data fetching, caching, persistence |
-| Session | `session` | Firebase auth state, tokens, login/logout |
-| Current User | `current-user` | Current user profile, permissions, preferences |
-| Router | `router` | Programmatic navigation, route inspection |
-| Internationalization | `intl` | Translation via ember-intl (`this.intl.t('key')`) |
-| Flash Messages | `flash-messages` | Toast notifications (ember-cli-flash) |
-| Notifications | `notifications` | In-app notification system |
-| Permissions | `permissions` | Feature flags and role-based access |
+| `store` | `a3/services/store` | `store.request(...)`, `createRecord`, `getCount` / `getSum` |
+| `session` | `a3/services/session` | Firebase Auth session (`requireAuthentication`, `getToken`, MFA) |
+| `currentUser` | `a3/services/current-user` | `currentUser.user` — the signed-in `UserModel` |
+| `router` | `@ember/routing/router-service` | navigation |
+| `intl` | `ember-intl` (`type IntlService as Intl`) | `this.intl.t('key')` |
+| `flashMessages` | `ember-cli-flash/services/flash-messages` | toasts (usually via `@notify`) |
+| `abilities` | `ember-can/services/abilities` | `this.abilities.cannot('read agency')` |
+| `search` | `a3/services/search` | Algolia |
+| `recentRecords`, `analytics`, `appUpdate`, `chartTheme`, `openTicketCount`, `clientMerges`, `remediationEnrollments`, `pdf`, `csv`, `xlsx`, `tma*` | `a3/services/<name>` | see `a3-architecture` |
+
+There are no `notifications`, `permissions`, `firestore`, `algolia`, or `intercom` services.
 
 ### 4.7 Service Registration
 
-By convention, a file at `app/services/my-service.ts` is automatically
-registered with the container under the name `service:my-service`. No
-explicit registration is needed.
-
-For non-standard locations or names, use an initializer:
-```typescript
-// app/initializers/register-custom-service.ts
-export function initialize(application: Application): void {
-  application.register('service:custom-name', MyCustomClass);
-}
-
-export default { initialize };
-```
+A file at `app/services/<name>.ts` is registered as `service:<name>` automatically. A3 has no
+initializers; tests swap services with `this.owner.register('service:<name>', Stub)`.
 
 ---
