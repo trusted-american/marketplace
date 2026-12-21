@@ -1,152 +1,105 @@
 ---
 name: algolia
-description: Algolia search integration reference — 3 backend files + frontend search service. Index management, record syncing, search queries, and API key management
-version: 0.1.0
+description: Algolia search in A3 — backend sync via utils/search.ts updateIndex/updateIndexPartial from updateSearchCache Firestore triggers (algoliasearch 5, ALGOLIA_PREFIX-prefixed indices for agencies, carriers, clients, enrollmentFiles, enrollments, groups, statementFiles, statements, users), per-user secured keys from the algoliaApiKeys function, and the frontend search service (@algolia/client-search searchClient, find/findMultiple, key:value filters)
+version: 0.2.0
 ---
 
+# Algolia in A3
 
-# Algolia Search Integration Reference
+| Side | Package | Files |
+|------|---------|-------|
+| Backend | `algoliasearch` ^5 (`functions/package.json`) | `functions/src/utils/search.ts`, `functions/src/https/algolia/api-keys.ts`, nine `updateSearchCache` triggers |
+| Frontend | `@algolia/client-search` ^5 (root `package.json`) | `app/services/search.ts` (service `search`), `app/models/algolia/api-key.ts` |
+| Settings | — | repo-root `algolia/<index>.json` (`settings`, `rules`, `synonyms`) |
 
-A3 integrates Algolia for real-time search across clients, deals, contacts, and other domain entities. This skill covers the 3 backend files, frontend search service, index management, Firestore-to-Algolia sync triggers, faceting, filtering, pagination, and API key management.
+## Indices
 
----
+Index name = `ALGOLIA_PREFIX` + camelCase plural collection. The backend reads the prefix from
+`functions/.env.default` / `.env.local` (tests force `dev_`); the frontend uses
+`config.algolia.prefix` (`prod_` in production, `dev_` otherwise, `config/environment.js`).
 
-## How to use this skill
+| Index | Synced by |
+|-------|-----------|
+| `agencies`, `carriers`, `clients`, `groups`, `statements`, `users` | `firestore/<dir>/write.ts` → `updateSearchCache` → `updateIndex('<index>', data)` |
+| `enrollments` | `firestore/enrollments/write.ts` with `omitKeys` (drops `enrollmentLogRow`, `createdBy`, `modifiedBy`, `loggedBy`, … so `expandRefs` can't embed PII) |
+| `enrollmentFiles`, `statementFiles` | `firestore/{enrollment-files,statement-files}/write.ts`; `statement-files` also pushes a `files` array onto the parent statement with `updateIndexPartial('statements', doc, { files })` |
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+The `algolia/*.json` files are a snapshot of each index's settings. Nothing in the repo applies
+them — the live configuration is on the Algolia dashboard and can differ (for example
+`app/routes/tma/search.ts` filters on `product.id`, which `algolia/enrollments.json` doesn't
+list in `attributesForFaceting`). A filter on an attribute that isn't declared for faceting
+silently matches nothing; call out any new facet in the PR so a maintainer adds it.
 
-| File | Covers |
-|------|--------|
-| `reference/03-index-management.md` | Index Management |
-| `reference/04-firestore-to-algolia-sync-sync-ts.md` | Firestore-to-Algolia Sync — `sync.ts` |
-| `reference/05-api-key-management-api-keys-ts.md` | API Key Management — `api-keys.ts` |
-| `reference/06-frontend-search-service-app-services-search-js.md` | Frontend Search Service — `app/services/search.js` |
-| `reference/07-search-query-patterns.md` | Search Query Patterns |
+## Backend sync — `utils/search.ts`
 
-## Architecture Overview
+```ts
+import { updateIndex } from '../../utils/search.js';
 
-### Backend File Map
-
-| File | Purpose |
-|---|---|
-| `functions/src/algolia/index.ts` | Algolia client initialization, saveObject, deleteObject, search operations |
-| `functions/src/algolia/sync.ts` | Firestore trigger functions that sync data to Algolia indices |
-| `functions/src/algolia/api-keys.ts` | Secured API key generation for frontend search |
-
-### Frontend File
-
-| File | Purpose |
-|---|---|
-| `app/services/search.js` | Ember service wrapping Algolia search client for frontend queries |
-
----
-## Algolia Client Initialization — `index.ts`
-
-### Server-Side Client
-
-```typescript
-// functions/src/algolia/index.ts
-import algoliasearch, { SearchClient } from 'algoliasearch';
-
-const ALGOLIA_APP_ID = process.env.ALGOLIA_APP_ID!;
-const ALGOLIA_ADMIN_KEY = process.env.ALGOLIA_ADMIN_KEY!;
-
-const algoliaClient: SearchClient = algoliasearch(ALGOLIA_APP_ID, ALGOLIA_ADMIN_KEY);
-
-export default algoliaClient;
-
-// Index references
-export const clientsIndex = algoliaClient.initIndex('clients');
-export const dealsIndex = algoliaClient.initIndex('deals');
-export const contactsIndex = algoliaClient.initIndex('contacts');
-export const productsIndex = algoliaClient.initIndex('products');
-export const invoicesIndex = algoliaClient.initIndex('invoices');
+export const updateSearchCache = onDocumentWritten('clients/{client}', ({ data }) =>
+  updateIndex('clients', data),
+);
 ```
 
-### Key Points
+`updateIndex(indexName, change, { omitKeys? })`:
+- builds `algoliasearch(process.env.ALGOLIA_APPID!, process.env.ALGOLIA_APIKEY!)` per call;
+- **deletes** the record (`deleteObject`) when the doc was deleted **or** has `isArchived === true`;
+- otherwise drops `omitKeys`, runs `serialize(data, { dateFormat: 'number', expandRefs: true })`
+  (Timestamps → Unix seconds, each reference → the referenced doc embedded one level with its
+  `id`), and `saveObject({ indexName, body: { ...serialized, objectID: doc.id } })`.
 
-- **Admin key**: The server-side client uses the Admin API key, which has full read/write access. This key must never be exposed to the frontend.
-- **Search-only key**: The frontend uses a restricted Search-Only API key (or secured API key) that only permits search operations.
-- **Index per entity**: A3 maintains separate indices for each searchable entity type.
+`updateIndexPartial(indexName, doc, partialData)` → `partialUpdateObject`. To index a new
+collection: add the `updateSearchCache` export in its `write.ts`, list PII/large refs in
+`omitKeys`, add the index to the frontend `Searchable` union and `FindMultipleResponse`, and
+note the new index/settings in the PR (indices are created on first write).
 
----
-## Error Handling
+## Secured search keys — `algoliaApiKeys`
 
-```typescript
-try {
-  const results = await clientsIndex.search(query);
-  return res.json(results);
-} catch (err: any) {
-  if (err.status === 403) {
-    console.error('Algolia API key lacks permissions');
-    return res.status(500).json({ error: 'Search configuration error' });
-  }
-  if (err.status === 404) {
-    console.error('Algolia index not found');
-    return res.status(500).json({ error: 'Search index not configured' });
-  }
-  if (err.transporterStackTrace) {
-    console.error('Algolia network error:', err.message);
-    return res.status(503).json({ error: 'Search temporarily unavailable' });
-  }
-  console.error('Algolia error:', err);
-  return res.status(500).json({ error: 'Search failed' });
+`functions/src/https/algolia/api-keys.ts` is a `createHttpApp()` app (`minInstances: 1`),
+`GET /:id`, returning JSON:API `{ data: { type: 'algolia/api-key', id: '1', attributes: { key } } }`:
+
+```ts
+let restrictions: SecuredApiKeyRestrictions;
+if (authUser.permission.isAdmin) {
+  restrictions = { restrictIndices: ['*'] };
+} else {
+  restrictions = { filters: `user.id:${authUser.id}` };
 }
+const key = client.generateSecuredApiKey({ parentApiKey: process.env.ALGOLIA_SEARCHKEY!, restrictions });
 ```
 
----
-## Index Maintenance
+So non-admins only ever see records whose embedded `user.id` is theirs — a record without a
+`user` reference is invisible to agents. Env names: `ALGOLIA_APPID`, `ALGOLIA_APIKEY` (admin key,
+backend only), `ALGOLIA_SEARCHKEY` (parent for secured keys), `ALGOLIA_PREFIX`.
 
-### Re-indexing Strategy
+## Frontend — `app/services/search.ts`
 
-When the data schema changes or records fall out of sync:
+- `load()` fetches a key for the signed-in user (plain `fetch` to `algoliaApiKeys/1` with the
+  user's ID token — deliberately not through the store, whose URL cache would leak an admin key
+  across impersonation) and builds `searchClient(config.algolia.id, key)`.
+- `reset()` drops the cached client; call it whenever the signed-in user changes.
+- `find<T>(modelName, query, params?)` → `{ data: hits, total, pages }` on one index;
+  `findMultiple(modelNames, query, params?)` → `{ user?: …, client?: …, … }` keyed by model name.
+  Both `clearCache()` first and discard results if the user changed mid-flight.
+- Query strings may contain `key:value` / `key:"value with spaces"` pairs, which are pulled out
+  into `filters` and ANDed with `params.filters`.
+- Hits are plain objects with belongsTo relations embedded (`FindResponseHit<T>`), not store
+  records.
 
-```typescript
-async function reindexClients(orgId: string) {
-  const snapshot = await admin.firestore()
-    .collection('organizations').doc(orgId)
-    .collection('clients')
-    .get();
+```ts
+@service declare search: Search;
 
-  const records = snapshot.docs.map((doc) => ({
-    objectID: doc.id,
-    organizationId: orgId,
-    ...doc.data(),
-    createdAt: doc.data().createdAt?.toMillis() || 0,
-    updatedAt: doc.data().updatedAt?.toMillis() || 0,
-  }));
-
-  // Use saveObjects for batch upsert (chunks of 1000)
-  for (let i = 0; i < records.length; i += 1000) {
-    await clientsIndex.saveObjects(records.slice(i, i + 1000));
-  }
-}
+const response = await this.search.find<EnrollmentModel>('enrollment', query, {
+  filters: `product.id:${config.membershipProductID}`,
+});
 ```
 
-### Clear Index
+Callers: `app/routes/{authenticated,admin,tma}/search.ts`, `app/routes/tma/contacts/search.ts`,
+`app/components/{global-search-input,search-wrapper,form/power-select-async}.gts`. Non-admin TMA
+routes also add `user.id:<uid>` to `filters` themselves (defense in depth on top of the secured key).
 
-```typescript
-await clientsIndex.clearObjects(); // Removes all records, keeps settings
-```
+## Testing
 
----
-## Environment Variables Required
+Backend tests run with `ALGOLIA_PREFIX = 'dev_'` (`functions/src/tests/index.ts`). There is no
+Algolia stub; trigger tests that would sync usually exercise other exports of the same file.
 
-| Variable | Description |
-|---|---|
-| `ALGOLIA_APP_ID` | Application ID from Algolia dashboard |
-| `ALGOLIA_ADMIN_KEY` | Admin API key (backend only, full access) |
-| `ALGOLIA_SEARCH_KEY` | Search-Only API key (base for secured keys) |
-
----
-## Common Patterns and Best Practices
-
-1. **Organization-scoped security**: Every record must include `organizationId`. Every frontend search key must have `organizationId` baked into its filter. This prevents cross-organization data leakage.
-2. **objectID mapping**: Always use the Firestore document ID as the Algolia `objectID`. This ensures 1:1 mapping and idempotent upserts.
-3. **Timestamp conversion**: Firestore timestamps must be converted to milliseconds (`toMillis()`) before indexing. Algolia does not understand Firestore Timestamp objects.
-4. **Avoid indexing sensitive data**: Do not index SSN, payment details, or other PII that should not be searchable. Only index fields that users need to search.
-5. **Partial updates**: Use `partialUpdateObject` for frequently changing fields (like `status`) to minimize indexing operations and cost.
-6. **Frontend key refresh**: The secured API key has a TTL. The frontend search service should handle key expiry by catching 403 errors and requesting a new key.
-7. **Analytics**: Algolia provides search analytics (top queries, no-results queries). Use the Algolia dashboard to monitor search quality.
+Docs: https://www.algolia.com/doc/libraries/javascript/v5/

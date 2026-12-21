@@ -1,390 +1,180 @@
 ---
 name: glimmer-gts
-description: Deep Glimmer component and GTS/GJS template-tag format reference — component signatures, template syntax, patterns, and A3-specific conventions
-version: 0.1.0
+description: Glimmer component and strict-mode GTS reference for A3 — exported Signatures, class vs template-only (TOC) components, arrow-function handlers, @trusted-american/ember components, tw: classes, t for strings, and real A3 component patterns
+version: 0.2.0
 ---
 
-# Glimmer Components & GTS Reference
+# Glimmer Components & GTS in A3
 
-## GTS Format (Glimmer TypeScript)
+Every component and route template in A3 is a strict-mode `.gts` file: everything used in
+`<template>` is imported. Before writing a new component, open one sibling in the same
+`app/components/<folder>/` — folders `badges`, `dropdowns`, `editors`, `lists`, `panes`,
+`search-lists`, and `viewers` each have a `README.md` describing their role.
 
-GTS is the single-file component format used by A3. It combines TypeScript logic and template in one `.gts` file.
+## Class Component
 
-### Basic Component
 ```gts
-import Component from '@glimmer/component';
-
-interface MyComponentSignature {
-  Args: {
-    name: string;
-    count?: number;
-  };
-  Blocks: {
-    default: [];
-  };
-  Element: HTMLDivElement;
-}
-
-export default class MyComponent extends Component<MyComponentSignature> {
-  <template>
-    <div ...attributes>
-      Hello, {{@name}}! Count: {{@count}}
-      {{yield}}
-    </div>
-  </template>
-}
-```
-
-### Template-Only Component
-```gts
-// No class needed — just a template
-<template>
-  <div class="badge bg-primary" ...attributes>
-    {{@label}}
-  </div>
-</template>
-```
-
-### Component Signature Interface
-
-Every typed component should define a signature:
-
-```typescript
-interface Signature {
-  // Required and optional arguments passed to the component
-  Args: {
-    required: string;
-    optional?: number;
-  };
-
-  // Block definitions with yielded values
-  Blocks: {
-    default: [item: MyType, index: number];  // Positional yield params
-    header: [];                               // Named block with no params
-    footer: [summary: string];                // Named block with param
-  };
-
-  // The root element type (for ...attributes typing)
-  Element: HTMLDivElement;
-}
-```
-
-### Accessing Args
-```gts
-// In template: use @argName
-<template>
-  <p>{{@name}}</p>
-  <p>{{@count}}</p>
-</template>
-
-// In class: use this.args.argName
-export default class MyComponent extends Component<Signature> {
-  get greeting() {
-    return `Hello, ${this.args.name}`;
-  }
-}
-```
-
-## GTS Template Syntax
-
-### Expressions
-```gts
-{{this.localProperty}}        // Component property
-{{@argName}}                  // Passed argument
-{{helper-name arg1 arg2}}     // Helper invocation
-```
-
-### HTML Attributes
-```gts
-<div class={{this.className}}>              // Dynamic class
-<div class="static {{if @active 'on'}}">    // Mixed static + dynamic
-<input value={{@value}} />                   // Dynamic attribute
-<button disabled={{@isDisabled}}>            // Boolean attribute
-<div ...attributes>                         // Spread caller's attributes
-```
-
-### Component Invocation
-```gts
-<MyComponent @arg1="value" @arg2={{this.data}} />
-
-// With block
-<MyComponent @items={{@data}} as |item|>
-  <p>{{item.name}}</p>
-</MyComponent>
-
-// With named blocks
-<Card>
-  <:header>Title</:header>
-  <:body>Content</:body>
-</Card>
-```
-
-### Event Handling
-```gts
+// app/components/banners/impersonation.gts
 import { on } from '@ember/modifier';
-import { fn } from '@ember/helper';
-
-<template>
-  // Simple handler
-  <button {{on "click" this.handleClick}}>Click</button>
-
-  // With argument
-  <button {{on "click" (fn this.selectItem @item)}}>Select</button>
-
-  // Prevent default
-  <form {{on "submit" this.handleSubmit}}>...</form>
-
-  // Multiple events
-  <input
-    {{on "input" this.handleInput}}
-    {{on "focus" this.handleFocus}}
-    {{on "blur" this.handleBlur}}
-  />
-</template>
-```
-
-### Conditional Rendering
-```gts
-{{#if this.isVisible}}
-  <div>Visible content</div>
-{{else if this.isAlternate}}
-  <div>Alternate content</div>
-{{else}}
-  <div>Fallback content</div>
-{{/if}}
-
-{{#unless this.isHidden}}
-  <div>Shown when not hidden</div>
-{{/unless}}
-
-// Inline conditional
-<div class={{if @isActive "active" "inactive"}}>
-```
-
-### Loops
-```gts
-{{#each @items as |item index|}}
-  <div data-test-item={{index}}>
-    {{item.name}}
-  </div>
-{{else}}
-  <div data-test-empty-state>No items found</div>
-{{/each}}
-```
-
-### let Helper (Local Variables)
-```gts
-{{#let (compute-something @data) as |result|}}
-  <p>{{result}}</p>
-{{/let}}
-```
-
-## Component Patterns
-
-### Form Component
-```gts
+import { faXmark } from '@fortawesome/free-solid-svg-icons';
 import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
-import { service } from '@ember/service';
-import { on } from '@ember/modifier';
-import { task } from 'ember-concurrency';
-import type IntlService from 'ember-intl/services/intl';
+import { Banner, Icon } from '@trusted-american/ember';
+import { t } from 'ember-intl';
+import localStorage from 'ember-local-storage-decorator';
 
-interface FormSignature {
+export interface BannersImpersonationSignature {
   Args: {
-    model: MyModel;
-    onSave?: () => void;
+    onClick: () => void;
   };
-  Element: HTMLFormElement;
 }
 
-export default class MyForm extends Component<FormSignature> {
-  @service declare intl: IntlService;
-  @service('flash-messages') declare flashMessages: FlashMessageService;
+export default class BannersImpersonation extends Component<BannersImpersonationSignature> {
+  @localStorage formerToken: string | null = null;
 
-  saveTask = task(async () => {
-    try {
-      await this.args.model.save();
-      this.flashMessages.success(this.intl.t('messages.saved'));
-      this.args.onSave?.();
-    } catch (error) {
-      this.flashMessages.danger(this.intl.t('messages.error'));
-    }
-  });
+  click = (event: Event) => {
+    event.preventDefault();
+    this.args.onClick();
+  };
 
   <template>
-    <form ...attributes {{on "submit" (fn this.saveTask.perform)}}>
-      <div class="mb-3">
-        <label class="form-label">{{t "fields.name"}}</label>
-        <input
-          type="text"
-          class="form-control"
-          value={{@model.name}}
-          {{on "input" (fn (mut @model.name) value="target.value")}}
-          data-test-name-input
-        />
-      </div>
-
-      <button
-        type="submit"
-        class="btn btn-primary"
-        disabled={{this.saveTask.isRunning}}
-        data-test-save-button
-      >
-        {{#if this.saveTask.isRunning}}
-          <span class="spinner-border spinner-border-sm" role="status"></span>
-          {{t "buttons.saving"}}
-        {{else}}
-          {{t "buttons.save"}}
-        {{/if}}
-      </button>
-    </form>
-  </template>
-}
-```
-
-### List Component with Loading/Empty States
-```gts
-interface ListSignature {
-  Args: {
-    items: MyModel[];
-    isLoading: boolean;
-  };
-  Element: HTMLDivElement;
-}
-
-export default class MyList extends Component<ListSignature> {
-  <template>
-    <div ...attributes data-test-my-list>
-      {{#if @isLoading}}
-        <div class="text-center py-4" data-test-loading>
-          <div class="spinner-border" role="status">
-            <span class="visually-hidden">Loading...</span>
-          </div>
-        </div>
-      {{else if @items.length}}
-        <div class="list-group">
-          {{#each @items as |item|}}
-            <div class="list-group-item" data-test-list-item>
-              {{item.name}}
-            </div>
-          {{/each}}
-        </div>
-      {{else}}
-        <div class="text-muted text-center py-4" data-test-empty-state>
-          No items found
-        </div>
-      {{/if}}
-    </div>
-  </template>
-}
-```
-
-### Badge Component (A3 Pattern)
-```gts
-// A3 has 48+ badge components following this pattern
-const STATUS_COLORS: Record<string, string> = {
-  active: 'bg-success',
-  inactive: 'bg-secondary',
-  pending: 'bg-warning',
-  cancelled: 'bg-danger',
-};
-
-interface StatusBadgeSignature {
-  Args: { status: string };
-  Element: HTMLSpanElement;
-}
-
-<template>
-  <span
-    class="badge {{get STATUS_COLORS @status}}"
-    ...attributes
-    data-test-status-badge
-  >
-    {{@status}}
-  </span>
-</template>
-```
-
-### Modal Component Pattern
-```gts
-import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
-import { on } from '@ember/modifier';
-
-interface ModalSignature {
-  Args: {
-    isOpen: boolean;
-    onClose: () => void;
-    title: string;
-  };
-  Blocks: {
-    body: [];
-    footer: [];
-  };
-  Element: HTMLDivElement;
-}
-
-export default class Modal extends Component<ModalSignature> {
-  @action
-  handleBackdropClick(event: MouseEvent) {
-    if (event.target === event.currentTarget) {
-      this.args.onClose();
-    }
-  }
-
-  <template>
-    {{#if @isOpen}}
-      <div class="modal show d-block" {{on "click" this.handleBackdropClick}} data-test-modal>
-        <div class="modal-dialog">
-          <div class="modal-content" ...attributes>
-            <div class="modal-header">
-              <h5 class="modal-title">{{@title}}</h5>
-              <button type="button" class="btn-close" {{on "click" @onClose}} data-test-modal-close></button>
-            </div>
-            <div class="modal-body">
-              {{yield to="body"}}
-            </div>
-            <div class="modal-footer">
-              {{yield to="footer"}}
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="modal-backdrop show"></div>
+    {{#if this.formerToken}}
+      <Banner @color="upsell" class="tw:relative tw:z-1056" data-test-banners-impersonation>
+        <a href="#" class="text-reset" data-test-deimpersonate {{on "click" this.click}}>
+          <Icon @icon={{faXmark}} @isFixedWidth={{true}} />
+          {{t "components.banners.impersonation.message"}}
+        </a>
+      </Banner>
     {{/if}}
   </template>
 }
 ```
 
-## Imports in GTS
+Conventions this shows:
+- **Export the Signature** as `<ClassName>Signature` (callers and tests import it).
+- **Class name** = path in PascalCase (`banners/impersonation` → `BannersImpersonation`).
+- **Handlers are arrow-function fields** (`click = () => {}`) — ~2:1 over `@action` in A3.
+  Use `@action` only on a method that carries another decorator, e.g.
+  `@action @notify(tKey('…success'), tKey('…error')) async save() {}` (see `a3/utils/form-decorators`).
+- **No bare strings** — every visible string goes through `{{t "…"}}` (template-lint
+  `no-bare-strings` fails CI). Keys live in `translations/components/en-us.yml` etc.
+- **`data-test-*`** attributes on anything a test will target.
+- **Styling** — `tw:` Tailwind utilities for layout; DS components for UI. See
+  `tailwind-bootstrap`.
 
-### Core Imports
-```typescript
-import Component from '@glimmer/component';
-import { tracked } from '@glimmer/tracking';
-import { action } from '@ember/object';
-import { service } from '@ember/service';
-import { on } from '@ember/modifier';
-import { fn, hash, array, concat, get } from '@ember/helper';
-import { LinkTo } from '@ember/routing';
-```
+## Template-only Component (TOC)
 
-### A3-Specific Imports
-```typescript
+```gts
+// app/components/badges/ticket-status.gts
+import type { TOC } from '@ember/component/template-only';
+import { Badge } from '@trusted-american/ember';
+import type TicketModel from 'a3/models/ticket';
 import { t } from 'ember-intl';
-import { can } from 'ember-can';
-import { task } from 'ember-concurrency';
-import { pageTitle } from 'ember-page-title';
-import PowerSelect from 'ember-power-select/components/power-select';
-import BasicDropdown from 'ember-basic-dropdown/components/basic-dropdown';
-import FaIcon from '@fortawesome/ember-fontawesome';
+import { eq } from 'ember-truth-helpers';
+
+export interface BadgesTicketStatusSignature {
+  Args: {
+    status: TicketModel['status'];
+  };
+}
+
+const BadgesTicketStatus: TOC<BadgesTicketStatusSignature> = <template>
+  {{#if (eq "open" @status)}}
+    <Badge @label={{t "models.ticket.attrs.status.opts.open"}} @color="success" />
+  {{else if (eq "closed" @status)}}
+    <Badge @label={{t "models.ticket.attrs.status.opts.closed"}} @color="danger" />
+  {{/if}}
+</template>;
+
+export default BadgesTicketStatus;
 ```
+
+Components use `const X: TOC<Sig> = <template>…</template>; export default X;`. Route
+templates use the anonymous form `<template>…</template> satisfies TOC<XSignature>;` (see
+`templates/route-template.md`).
+
+## Signatures
+
+```ts
+export interface ListsFooSignature {
+  Args: {
+    model: FooModel[];          // required
+    isAdmin?: boolean;          // optional
+    onView: (foo: FooModel) => void;
+  };
+  Blocks: {
+    default: [foo: FooModel];   // positional yield params
+    actions: [];                // named block → <:actions>
+  };
+  Element: HTMLDivElement;      // element that receives ...attributes
+}
+```
+
+Omit `Blocks`/`Element` when the component yields nothing / has no `...attributes`. Yielded
+components are typed with `WithBoundArgs<typeof Step, 'stepManager'>` from
+`@glint/template` (see `app/components/wizard.gts`).
+
+## Strict-mode Imports
+
+| Need | Import |
+|------|--------|
+| `fn`, `hash`, `array`, `concat`, `get` | `@ember/helper` |
+| `on` | `@ember/modifier` |
+| `LinkTo` | `@ember/routing` |
+| `t`, `tKey`, `type IntlService as Intl` | `ember-intl` |
+| `eq`, `not`, `and`, `or`, `gt`, `lte`, … | `ember-truth-helpers` |
+| `can` / `cannot` (default exports) | `ember-can/helpers/can`, `ember-can/helpers/cannot` |
+| DS components/helpers/modifiers | `import { Button, Icon, Modal, tooltip } from '@trusted-american/ember'` |
+| Icons | `import { faUser } from '@fortawesome/free-solid-svg-icons'` → `<Icon @icon={{faUser}} />` |
+| `pageTitle` / `breadcrumb` | `ember-page-title` / `ember-breadcrumb-trail` |
+| `trustHTML` | `@ember/template` (never `htmlSafe` from `@ember/string`) |
+| App components | `import ListsAgency from 'a3/components/lists/agency'` |
+
+Local functions in the module work as helpers in the template:
+`const subtract = (a: number, b: number) => a - b;` (see `app/components/star-rating.gts`).
+
+## Template Syntax Essentials
+
+```gts
+{{#if (can "read enrollment")}} … {{else}} … {{/if}}
+{{#each @model as |client index|}} … {{else}} <Empty … /> {{/each}}
+<Button @label={{t "buttons.save"}} @color="primary" {{on "click" (fn this.select @client)}} />
+<Modal @title={{t "…"}} @closeButtonLabel={{t "buttons.close"}} @onClose={{@onClose}}>
+  <:default>…</:default>
+  <:footer>…</:footer>
+</Modal>
+```
+
+- Pass functions by reference (`{{on "click" this.save}}`); use `fn` only to pre-bind args.
+- `(fn (mut @model.name))` is the A3 idiom for a DS input's `@onChange` setter — it takes the
+  new value as its only argument. Never write `(fn (mut x) value="target.value")`.
+
+## Patterns to Copy
+
+| Need | Copy |
+|------|------|
+| Model form fields | `app/components/editors/brand.gts` — extends `Editor<T>` from `./-editor`, `FormInput @onChange={{fn (mut @model.name)}}` with `@label`/`@id`/`@requiredLabel` |
+| Form submit with validation | `app/components/form.gts` (`@action @checkValidity submit`) |
+| Edit/delete modal | `app/components/modals/editor.gts` (`ModalsEditor` with `@onSave/@onDelete/@onCancel`) |
+| Save with notify | `app/components/client-status-progress.gts` |
+| Paginated table | `app/components/lists/agency.gts` (extends `List` from `./-list`; DS `Table` with `@onNext/@onPrevious`) |
+| Empty / error states | `app/components/empty.gts`, `app/components/error.gts` (DS `Placeholder`) |
+| Loading | `<Spinner @loadingLabel={{t "loading"}} />`; async relationship → `<Await>` from `@warp-drive/ember` |
+| Modal without editor | `app/components/modals/impersonate.gts` |
+| TMA | `app/components/tma/` |
+
+## Never in New Code
+
+- Raw Bootstrap markup for things the DS covers (`btn`, `form-control`, `modal`, `card`,
+  `spinner-border`, `badge`) — use `Button`, `FormInput`, `Modal`, `Card`, `Spinner`, `Badge`
+- `FaIcon` / `@fortawesome/ember-fontawesome` (not installed) or string icon names
+- Unprefixed Tailwind (`flex`, `gap-2`) — it is `tw:flex`, `tw:gap-2`
+- `import { can } from 'ember-can'`, `htmlSafe` from `@ember/string`, `hbs` templates,
+  classic components, `{{action}}`, `this.set`
+- Hardcoded user-visible strings
 
 ## Further Investigation
 
-- **Glimmer Component API**: https://api.emberjs.com/ember/release/modules/@glimmer%2Fcomponent
-- **Template Tag RFC**: https://rfcs.emberjs.com/id/0779-first-class-component-templates/
-- **Glint (type checking)**: https://typed-ember.gitbook.io/glint/
+- Design system signatures: `taia-design-system` skill, or
+  `node_modules/@trusted-american/ember/declarations/addon/components/**`
+- Glint typing: `glint-type-checking`; helpers: `ember-helpers`
+- Ember Guides (pin to 6.9): Components → Template Tag Format

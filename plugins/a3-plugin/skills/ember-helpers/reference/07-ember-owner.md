@@ -1,69 +1,44 @@
 ## @ember/owner
 
-### `getOwner` — Get the Owner (DI Container)
-
-**Import:** `import { getOwner } from '@ember/owner';`
-
-**Signature:** `getOwner(obj: any): Owner | undefined`
-
-**What it does:** Returns the owner (application instance / DI container) associated with
-the given object. Used to look up services or perform manual dependency injection in
-non-standard contexts.
-
-**When to use:**
-- Inside utility classes that need access to services
-- When building framework-level abstractions
-- In tests to look up services from the container
-
-**A3 pattern:**
-```ts
-import { getOwner } from '@ember/owner';
-
-class EmployeeExporter {
-  constructor(context: object) {
-    const owner = getOwner(context);
-    this.store = owner!.lookup('service:store');
-    this.intl = owner!.lookup('service:intl');
-  }
-}
-
-// Usage in a component:
-@action
-export() {
-  const exporter = new EmployeeExporter(this);
-  exporter.run();
-}
-```
-
-### `setOwner` — Set the Owner on an Object
-
-**Import:** `import { setOwner } from '@ember/owner';`
-
-**Signature:** `setOwner(obj: any, owner: Owner): void`
-
-**What it does:** Associates an owner with an object, enabling it to participate in Ember's
-DI system. Used when constructing objects outside the container that still need service access.
-
-**A3 pattern:**
 ```ts
 import { getOwner, setOwner } from '@ember/owner';
+import type Owner from '@ember/owner';
+```
 
-class CustomValidator {
-  @service declare intl: IntlService;
+### `getOwner`
 
-  constructor(owner: Owner) {
-    setOwner(this, owner);
+Returns the DI container for an object the framework created. A3 uses it where `@service`
+can't reach — inside decorators:
+
+```ts
+// app/utils/form-decorators.ts (abridged)
+descriptor.value = function (...args: unknown[]): unknown {
+  const intl = getOwner(this)!.lookup('service:intl');
+  const message = intl.exists(messageKey) ? intl.t(messageKey) : messageKey;
+  const confirmed = window.confirm(message);
+  if (confirmed) {
+    return method.apply(this, args);
   }
-}
+};
+```
 
-// In a component:
-get validator() {
-  return new CustomValidator(getOwner(this)!);
+`lookup('service:intl')` is typed through the service registries, so no cast is needed.
+
+### `Owner` type
+
+Constructor overrides take it as the first parameter:
+
+```ts
+// app/components/star-rating.gts
+constructor(owner: Owner, args: StarRatingSignature['Args']) {
+  super(owner, args);
+  // …
 }
 ```
 
-**Common mistakes:**
-- Forgetting to call `setOwner` and then wondering why `@service` injections are undefined.
-- Using `getOwner` in module-scope code (outside a class) where there is no owner context.
+### `setOwner`
 
----
+Attach an owner to an object you construct yourself so its `@service` fields resolve:
+`setOwner(instance, getOwner(this)!)`. Rare in A3 — prefer a service or pass values in.
+
+In tests, `this.owner.lookup('service:store')` / `this.owner.register('service:x', Stub)`.

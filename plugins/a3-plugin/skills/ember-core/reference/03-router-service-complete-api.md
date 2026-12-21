@@ -7,7 +7,7 @@ navigation and route introspection. Inject it with `@service declare router: Rou
 
 | Property | Type | Description |
 |---|---|---|
-| `currentURL` | `string` | The current URL including query params (e.g., `/a3/clients?status=active`) |
+| `currentURL` | `string` | The current URL including query params (e.g., `/a3/contacts?isReferredBy=true`) |
 | `currentRouteName` | `string` | Dot-separated route name (e.g., `authenticated.clients.index`) |
 | `currentRoute` | `RouteInfo` | Full RouteInfo for the current leaf route (with `.parent`, `.params`, `.queryParams`, `.metadata`) |
 | `rootURL` | `string` | The application root URL |
@@ -20,24 +20,24 @@ Navigate to a route. Creates a new browser history entry.
 
 ```typescript
 // Simple navigation
-this.router.transitionTo('authenticated.dashboard');
+this.router.transitionTo('authenticated'); // dashboard = authenticated.index
 
 // With dynamic segment
 this.router.transitionTo('authenticated.clients.client', clientId);
 
-// With multiple dynamic segments
+// Nested child of a dynamic route
 this.router.transitionTo('authenticated.clients.client.enrollments', clientId);
 
 // With query params
-this.router.transitionTo('authenticated.clients', {
-  queryParams: { search: 'acme', page: 1 },
-});
+this.router.transitionTo('authenticated.search', {
+  queryParams: { _type: 'client', query },
+}); // from app/controllers/authenticated/leads.ts
 
 // With model object (calls serialize())
 this.router.transitionTo('authenticated.clients.client', clientModel);
 
 // To a URL string
-this.router.transitionTo('/a3/clients/123');
+this.router.transitionTo('/a3/contacts/123');
 ```
 
 #### `replaceWith(routeName: string, ...models: any[], options?: { queryParams: object }): Transition`
@@ -53,19 +53,19 @@ Generate a URL string without navigating.
 
 ```typescript
 const url = this.router.urlFor('authenticated.clients.client', clientId);
-// Returns: '/a3/clients/123'
+// Returns: '/a3/contacts/123'
 
 const urlWithQP = this.router.urlFor('authenticated.clients', {
-  queryParams: { status: 'active' },
+  queryParams: { isReferredBy: true },
 });
-// Returns: '/a3/clients?status=active'
+// Returns: '/a3/contacts?isReferredBy=true'
 ```
 
 #### `recognize(url: string): RouteInfo | null`
 Parse a URL and return the RouteInfo it maps to, without triggering a transition.
 
 ```typescript
-const info = this.router.recognize('/a3/clients/123');
+const info = this.router.recognize('/a3/contacts/123');
 // info.name === 'authenticated.clients.client'
 // info.params === { client_id: '123' }
 ```
@@ -74,7 +74,7 @@ const info = this.router.recognize('/a3/clients/123');
 Like `recognize` but also runs the model hooks and returns the loaded route info.
 
 ```typescript
-const info = await this.router.recognizeAndLoad('/a3/clients/123');
+const info = await this.router.recognizeAndLoad('/a3/contacts/123');
 // info.attributes contains the resolved model
 ```
 
@@ -103,13 +103,11 @@ this.router.on('routeWillChange', (transition: Transition) => {
 });
 
 // routeDidChange — fires AFTER a transition completes
-this.router.on('routeDidChange', (transition: Transition) => {
-  // Analytics tracking
-  this.analytics.trackPageView({
-    route: transition.to.name,
-    url: this.router.currentURL,
-    metadata: transition.to.metadata,
-  });
+// (A3: app/routes/application.ts constructor)
+this.router.on('routeDidChange', () => {
+  const page = this.router.currentURL!;
+  const title = this.router.currentRouteName || 'unknown';
+  this.analytics.trackPage({ page, title });
 });
 ```
 

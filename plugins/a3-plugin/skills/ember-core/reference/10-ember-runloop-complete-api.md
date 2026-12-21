@@ -106,12 +106,11 @@ Coalesce rapid calls. Only the last invocation fires after `wait` ms of inactivi
 import { debounce } from '@ember/runloop';
 
 export default class SearchComponent extends Component {
-  @action
-  handleInput(event: Event): void {
+  handleInput = (event: Event) => {
     const value = (event.target as HTMLInputElement).value;
     // Wait 300ms after the user stops typing before searching
     debounce(this, this.performSearch, value, 300);
-  }
+  };
 
   performSearch(query: string): void {
     this.args.onSearch?.(query);
@@ -130,11 +129,10 @@ Rate-limit calls. Fires at most once every `spacing` ms.
 import { throttle } from '@ember/runloop';
 
 export default class ScrollTrackerComponent extends Component {
-  @action
-  handleScroll(event: Event): void {
+  handleScroll = (event: Event) => {
     // Fire at most once every 100ms during scrolling
     throttle(this, this.reportScrollPosition, event, 100);
-  }
+  };
 
   reportScrollPosition(event: Event): void {
     const target = event.target as HTMLElement;

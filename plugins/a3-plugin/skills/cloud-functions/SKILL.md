@@ -1,123 +1,81 @@
 ---
 name: cloud-functions
-description: Deep Google Cloud Functions v2 reference — every trigger type with full TypeScript signatures, function configuration, retry behavior, cold start optimization, testing, deployment, emulator usage, A3 index.ts export pattern, error handling, structured logging, all 40 Firestore trigger files by collection, and all 39 HTTPS endpoint files by service
-version: 0.2.0
+description: A3 Cloud Functions (firebase-functions 6, v2 APIs, Node 22 ESM) — functions/src layout, index.ts registration and the three naming conventions, onCall + HttpsError callables, createHttpApp REST endpoints, raw webhooks, Firestore/RTDB/identity/schedule triggers, .env config, retries and idempotency (claimSend), events audit trail, notifications, mocha + firebase-functions-test, emulator on :5002, release-driven deploy, and inventories of every trigger and HTTPS function
+version: 0.3.0
 ---
 
+# A3 Cloud Functions
 
-# Google Cloud Functions v2 Reference
-
-firebase-functions is imported in 86 backend files and is the execution layer for A3's entire serverless backend. This skill covers every trigger type, configuration option, deployment strategy, and the complete inventory of A3's function files.
+A3's backend is one Firebase codebase in `functions/` (firebase-functions 6.x, v2 APIs only;
+firebase-admin 13; Node 22; `"type": "module"` with `module: NodeNext`, so every relative
+import ends in `.js`). One project: `taia-brokers-prod` (`.firebaserc`), region `us-central1`.
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is an **index**. The detail lives in `reference/`. Find your topic below, read
+that one file, and stop. Never read the whole `reference/` directory.
 
 | File | Covers |
 |------|--------|
-| `reference/02-a3-s-index-ts-export-pattern.md` | A3's index.ts Export Pattern |
-| `reference/03-every-trigger-type-full-typescript-signatures.md` | Every Trigger Type — Full TypeScript Signatures |
-| `reference/04-function-configuration-complete-reference.md` | Function Configuration — Complete Reference |
-| `reference/05-retry-behavior-for-background-functions.md` | Retry Behavior for Background Functions |
-| `reference/06-cold-start-optimization-strategies.md` | Cold Start Optimization Strategies |
-| `reference/07-function-testing-with-firebase-functions-test.md` | Function Testing with firebase-functions-test |
-| `reference/09-local-emulator-usage-patterns.md` | Local Emulator Usage Patterns |
-| `reference/10-error-handling-patterns-per-trigger-type.md` | Error Handling Patterns Per Trigger Type |
-| `reference/11-logging-best-practices.md` | Logging Best Practices |
-| `reference/12-a3-third-party-integration-patterns.md` | A3 Third-Party Integration Patterns |
-| `reference/13-the-40-firestore-trigger-files-organized-by-coll.md` | The 40 Firestore Trigger Files Organized by Collection |
-| `reference/14-the-39-https-endpoint-files-organized-by-service.md` | The 39 HTTPS Endpoint Files Organized by Service |
+| `reference/01-layout-and-registration.md` | `functions/src` tree, `index.ts` registration, the three naming conventions, backend models + `converter` |
+| `reference/02-trigger-types.md` | Real signatures for every trigger kind A3 uses (Firestore, onCall, onRequest, onSchedule, identity blocking, RTDB) |
+| `reference/03-configuration-and-env.md` | Per-function options A3 sets, `functions/.env*` files, env var names |
+| `reference/04-retries-and-idempotency.md` | `retry: true` triggers, `claimSend`, Stripe idempotency keys, re-entrant triggers |
+| `reference/05-testing.md` | mocha + firebase-functions-test, `src/tests/index.ts` registration, rules tests on `demo-rules`, `tests/utils/*` |
+| `reference/06-emulator.md` | Emulator ports (functions :5002), `demo-project`, URLs, Stripe CLI forwarding |
+| `reference/07-errors-and-logging.md` | `HttpsError`, `HttpStatus`, `captureException`, `firebase-functions/logger` |
+| `reference/08-shared-utils-and-integrations.md` | `events` audit trail, notifications/messages, email, search, Zoho, MediZues, TMA/Stripe domain utils |
+| `reference/09-firestore-triggers.md` | Every Firestore trigger file by collection with its export names |
+| `reference/10-https-functions.md` | Every callable, `createHttpApp` app and webhook, by area |
 
-## Overview
+Related skills: `express-http` (createHttpApp details), `stripe`, `mailgun`, `pandadoc`,
+`algolia`, `deep-object-diff`, `firebase-gcp` (Admin SDK), `firestore-rules`.
 
-A3's backend runs on Cloud Functions for Firebase (2nd generation), which are Google Cloud Run functions under the hood. Runtime: Node.js 22 with TypeScript. All functions are defined in the `functions/` directory and exported through a central `index.ts`.
+## The four kinds of function
 
----
-## Deployment Strategies
+| Kind | Count (approx.) | Where | Export style |
+|------|-----------------|-------|--------------|
+| Callable `onCall<Req, Res>` | ~30 | `https/<area>/<action>.ts` | `export default onCall(...)`, registered as `https_<dir>_<file>` |
+| REST app `createHttpApp()` + `onRequest` | ~25 | `https/{stripe,pandadoc,mailgun,algolia,firebase}/*.ts` | `export default onRequest(opts, app)`, registered camelCase (`stripeCustomers`) |
+| Raw webhook `onRequest` | 3 | `https/stripe/events.ts`, `https/mailgun/events.ts`, `https/pandadoc/notify.ts` | `stripeEvents`, `mailgunEvents`, `https_pandadoc_notify` |
+| Background triggers | ~75 | `firestore/<collection-dir>/{create,update,write,delete}.ts`, `pubsub/`, `auth/`, `database/` | named `export const`, registered as a namespace group |
 
-### Deploy All Functions
+**New request/response work is an `onCall` callable** — it gets auth, CORS and JSON for free,
+throws `HttpsError`, and the frontend calls it with
+`httpsCallable<Req, Res>(getFunctions(), 'https_<dir>_<file>')` from `firebase/functions`
+(real call sites: `app/models/user.ts`, `app/services/tma-groups.ts`, `app/routes/client.ts`).
+Use `createHttpApp` only when an Ember Data model must load through `app/adapters/firebase.ts`
+(the export name must equal `FirebaseAdapter.pathForType(modelName)`; see
+`reference/01-layout-and-registration.md`).
 
-```bash
-firebase deploy --only functions
-```
+## Rules for new functions
 
-### Deploy Specific Functions
+1. One function per file under the right `functions/src/<kind>/<dir>/` folder; callables and
+   apps use `export default`, triggers use named `export const` (several per file is normal).
+2. Register it in `functions/src/index.ts` — import and add to the `export { … }` list — or it
+   never deploys. Removing an export there deletes the deployed function on the next release.
+3. Read data through `functions/src/models/*.ts` with `.withConverter(converter(Model))`.
+4. Authorize from the Firestore user doc (`users/{uid}.permission.isAdmin`, ownership checks),
+   never from custom claims.
+5. Config comes from `process.env.*` (`functions/.env`, `.env.default`, `.env.local`); there is
+   no `defineSecret`/`defineString` in A3. Name variables only — never paste their values.
+6. Make background work idempotent: triggers can be delivered twice (see ref 04).
+7. Add a mocha test under `functions/src/tests/**` and import it in `functions/src/tests/index.ts`.
+   Never run tests, builds, or emulators locally — CI (`Test (Functions)`) runs them on the PR.
 
-```bash
-# Single function
-firebase deploy --only functions:onClientCreated
+## Deploy (human-run, for context only)
 
-# Multiple functions
-firebase deploy --only functions:onClientCreated,functions:onClientUpdated,functions:stripeApi
+Agents never deploy. A maintainer publishes a GitHub release; `.github/workflows/deploy.yml`
+then runs `firebase deploy --non-interactive --force` (everything in `firebase.json`: Firestore,
+Storage and RTDB rules, Firestore indexes, functions — `--force`
+deletes any deployed function whose export is gone from `index.ts`), deploys the frontend to
+Netlify, and posts the release notes to Microsoft Teams. There is no staging project.
+`firebase.json` excludes `lib/tests` and `lib/scripts` from the upload; `functions/src/scripts/`
+holds one-off maintenance scripts that are not deployed.
 
-# Functions matching a prefix (if using group exports)
-firebase deploy --only functions:triggers-clients
-```
+## Further reading
 
-### Deploy with Environment
-
-```bash
-# Use specific project
-firebase use production
-firebase deploy --only functions
-
-# Or inline
-firebase deploy --only functions --project a3-production
-```
-
-### Deployment Best Practices
-
-1. **Deploy in stages**: Deploy to staging first, verify, then production
-2. **Use --only for targeted deploys**: Avoid redeploying all functions when only one changed
-3. **Monitor after deploy**: Watch Cloud Logging for errors immediately after deploy
-4. **Rollback**: `firebase functions:delete functionName` to remove a broken function, or redeploy the previous version
-5. **CI/CD**: Use `firebase deploy --only functions --force` in CI pipelines (skips confirmation prompts)
-
-### Function Deletion
-
-```bash
-# Delete a specific function
-firebase functions:delete onOldFunction
-
-# Delete multiple
-firebase functions:delete onOldFunction1 onOldFunction2
-
-# Delete with region
-firebase functions:delete onOldFunction --region us-central1
-```
-
----
-## Error Handling with Sentry
-
-```typescript
-import * as Sentry from '@sentry/node';
-
-Sentry.init({ dsn: process.env.SENTRY_DSN });
-
-try {
-  await riskyOperation();
-} catch (error) {
-  Sentry.captureException(error, {
-    tags: { functionName: 'onEnrollmentCreated', collection: 'enrollments' },
-    extra: { enrollmentId, agencyId },
-  });
-  console.error('Operation failed:', error);
-  throw error; // Re-throw for function retry
-}
-```
-
----
-## Further Investigation
-
-- **Cloud Functions Docs**: https://firebase.google.com/docs/functions
-- **Functions v2 API Reference**: https://firebase.google.com/docs/reference/functions/2nd-gen
-- **Express.js**: https://expressjs.com/en/api.html
-- **Cloud Logging**: https://cloud.google.com/logging/docs
-- **Cloud Run (underlying runtime)**: https://cloud.google.com/run/docs
-- **Stripe Node SDK**: https://stripe.com/docs/api
-- **Mailgun Node SDK**: https://github.com/mailgun/mailgun.js
-- **Algolia Node SDK**: https://www.algolia.com/doc/api-client/getting-started/install/javascript/
-- **PandaDoc API**: https://developers.pandadoc.com/reference
-- **firebase-functions-test**: https://firebase.google.com/docs/functions/unit-testing
+- Functions v2 reference: https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions
+- Callable functions: https://firebase.google.com/docs/functions/callable
+- Environment configuration (`.env` files): https://firebase.google.com/docs/functions/config-env
+- firebase-functions-test: https://firebase.google.com/docs/functions/unit-testing

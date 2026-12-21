@@ -19,7 +19,8 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 1. **Parse the request**: What is the user looking for? (component pattern, route convention, model structure, test approach, function pattern, etc.)
 2. **Spawn example-finder agent** with the search query and relevant A3 paths
-3. The agent searches the A3 codebase at `~/Desktop/A3` using Glob, Grep, and Read
+3. The agent searches the A3 codebase (the open workspace, or `~/Desktop/TAIA/a3`; default
+   branch `master`) using Glob, Grep, and Read
 4. Returns findings with:
    - File paths and line numbers
    - Pattern counts ("X of Y files do it this way")
@@ -38,7 +39,7 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 ### Route Patterns
 ```
-/example how do list routes with filtering work
+/example how do paginated list routes with filters work
 /example what do detail routes with nested sub-routes look like
 /example which routes use controllers vs GTS-only templates
 /example how does the enrollments route hierarchy work
@@ -54,7 +55,7 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 ### Cloud Function Patterns
 ```
-/example how do Firestore onCreate triggers handle audit trails
+/example how do Firestore update triggers write audit events
 /example how do HTTPS endpoints verify auth tokens
 /example how does A3 integrate with Stripe in Cloud Functions
 /example what's the pattern for Mailgun email sending
@@ -71,8 +72,8 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 ### Security Patterns
 ```
 /example how are abilities structured for models with owner-scoped permissions
-/example how do Firestore rules handle subcollection access
-/example how does A3 protect admin-only routes
+/example how do Firestore rules use hasPermission and isOwner
+/example how does A3 protect admin-only and TMA routes
 ```
 
 ### Convention Checks
@@ -80,7 +81,7 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 /example does this component follow A3 conventions [paste code or file path]
 /example is it normal to use a controller for this route
 /example how many components import ember-concurrency tasks
-/example what percentage of routes use GTS templates vs controller+hbs
+/example which route templates are class components vs template-only
 ```
 
 ## Output Format
@@ -104,8 +105,9 @@ The agent always reports:
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Never verify locally.

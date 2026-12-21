@@ -1,184 +1,86 @@
-## Cloud Storage (Admin SDK)
+## Cloud Storage in A3
 
-### Initialization
+One default bucket (`<project>.appspot.com`; `demo-project.appspot.com` on the emulator,
+port 9199). No custom buckets except the backup bucket `gs://backup-taia-brokers-prod`,
+which only the backup export writes to.
+
+### Path convention
+
+Objects live under the **Firestore collection name and document id** that owns them:
+
+```
+<collection>/<docId>/<filename>
+e.g. clientFiles/<clientFileId>/policy.pdf
+     enrollmentLogRowFiles/<id>/application.pdf
+     exports/<exportId>/<name>.csv
+```
+
+- `storage.rules` has one `match /<collection>/{id}/{x=**}` block per prefix (~27:
+  `agencies`, `agencyFiles`, `brands`, `carriers`, `carrierFiles`, `carrierLevels`,
+  `clientFiles`, `groups`, `clientMailerOrders`, `enrollmentFiles`, `enrollmentIssueFiles`,
+  `enrollmentLogs`, `enrollmentLogRowFiles`, `inquiries`, `learningModules`, `licenseFiles`,
+  `marketingEvents`, `medicareKitOrders`, `messageFiles`, `quotes`, `resources`,
+  `statementFiles`, `ticketFiles`, `users`, `userFiles`, `userSecrets`, `websiteOrders`).
+  A new upload location needs a new block.
+- The storage rules reuse the Firestore permission model through
+  `firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data`
+  (`isAuth()`, `authUser()`, `isAdmin()`, `hasPermission(key)`, `small()` = under 50 MB).
+  Every block sets `allow list: if false` and `allow update: if false`.
+- `firestore.rules` `isOwnStoragePath(value, collection, docId)` requires a path-backed
+  file's stored value to be its own `<collection>/<docId>/…` path on create.
+
+### Frontend uploads — `app/models/file.ts`
+
+```typescript
+export async function uploadFile<T extends Model>(
+  record: T,
+  attr: keyof T & string,
+  path: string,
+  options?: { storePath?: boolean },
+): Promise<UploadResult | null>
+```
+
+- Builds `${buildCollectionName(record._modelName)}/${record.id}/${path}` and calls
+  `uploadBytes`. Only uploads when the attribute holds a `File`.
+- `storePath: true` stores the object path; otherwise it stores a `getDownloadURL()` result.
+- `deleteFile(record, attr, removePreviousValue?)` deletes the object behind the attribute.
+- `FileModel` (`@attr url`, `name`, `size`) is the base for file models; subclasses set
+  `protected override storesPath = true` when they hold PHI — today `enrollment-file`,
+  `enrollment-log`, `enrollment-log-row-file`.
+- Some editors upload directly with `uploadBytesResumable` for progress
+  (`app/components/editors/carrier.gts`, `app/components/editors/group.gts`).
+
+### Path vs download URL (security)
+
+A `getDownloadURL()` token bypasses `storage.rules`, never expires, and outlives the
+Firestore doc. For anything with member PII, store the **path** and read it through
+`app/utils/storage-file.ts` (`getBlob`, so the rules run on every read; `isStoragePath()`
+tells legacy URLs from paths). Background and the pending data migration:
+`docs/storage-token-migration.md`. New file models holding PII should set `storesPath = true`.
+
+### Backend (Admin SDK)
 
 ```typescript
 import { getStorage } from 'firebase-admin/storage';
 
-const storage = getStorage();
-const bucket = storage.bucket(); // Default bucket
-const customBucket = storage.bucket('my-custom-bucket');
+const bucket = getStorage().bucket(); // default bucket
 ```
 
-### Storage Structure
+Real uses:
 
-```
-storage/
-├── agencies/{agencyId}/
-│   ├── files/
-│   └── logos/
-├── clients/{clientId}/
-│   ├── files/
-│   └── photos/
-├── enrollments/{enrollmentId}/
-│   └── files/
-├── groups/{groupId}/
-│   └── files/
-├── statements/{statementId}/
-│   └── files/
-├── imports/
-│   └── {importId}/
-├── exports/
-│   └── {exportId}/
-└── users/{userId}/
-    └── avatar/
-```
+| File | Operation |
+|---|---|
+| `firestore/enrollment-logs/delete.ts`, `firestore/enrollment-log-rows/delete.ts` | `bucket.deleteFiles({ prefix: \`enrollmentLogRowFiles/${doc.id}/\` })` before deleting the Firestore docs ("bytes before docs" — the doc id is the only pointer to the prefix), with bounded concurrency |
+| `utils/export.ts` (`uploadFile(id, file)`) | `bucket.upload(localPath, { destination: \`exports/${id}/${name}\` })`, then `makePublic()` and returns `metadata.mediaLink` |
+| `utils/download.ts` | Not Storage SDK: `fetch`es URLs into `os.tmpdir()` (used for email attachments in `utils/send-email.ts`) |
 
-### File Operations
+`makePublic()` is the existing export behavior; don't copy it for anything containing PII.
 
-```typescript
-const bucket = getStorage().bucket();
+Other `@google-cloud/storage` `File`/`Bucket` methods available through the Admin SDK
+(not used in A3 today): `file.save(buffer, { contentType })`, `file.download()`,
+`file.exists()`, `file.getMetadata()`, `file.delete({ ignoreNotFound: true })`,
+`bucket.getFiles({ prefix })`, `file.getSignedUrl({ action: 'read', expires })`. A signed
+URL is still a bearer credential — prefer rules-checked reads.
 
-// Get a file reference
-const file = bucket.file(`clients/${clientId}/files/${fileName}`);
-
-// Upload / save content
-await file.save(buffer, {
-  contentType: 'application/pdf',
-  metadata: {
-    metadata: {
-      uploadedBy: userId,
-      clientId: clientId,
-      originalName: 'insurance_application.pdf',
-    },
-  },
-});
-
-// Save from string
-await file.save('Hello, world!', { contentType: 'text/plain' });
-
-// Save from stream
-const readStream = fs.createReadStream('/tmp/report.pdf');
-await new Promise((resolve, reject) => {
-  readStream
-    .pipe(file.createWriteStream({ contentType: 'application/pdf' }))
-    .on('finish', resolve)
-    .on('error', reject);
-});
-
-// Download file content
-const [contents] = await file.download();
-// contents is a Buffer
-
-// Download to local file
-await file.download({ destination: '/tmp/downloaded.pdf' });
-
-// Check if file exists
-const [exists] = await file.exists();
-
-// Get signed URL (temporary access URL)
-const [url] = await file.getSignedUrl({
-  action: 'read',
-  expires: Date.now() + 15 * 60 * 1000, // 15 minutes
-});
-
-// Signed URL for upload
-const [uploadUrl] = await file.getSignedUrl({
-  action: 'write',
-  expires: Date.now() + 15 * 60 * 1000,
-  contentType: 'application/pdf',
-});
-
-// Signed URL for delete
-const [deleteUrl] = await file.getSignedUrl({
-  action: 'delete',
-  expires: Date.now() + 15 * 60 * 1000,
-});
-
-// Get file metadata
-const [metadata] = await file.getMetadata();
-console.log(metadata.name);        // File path
-console.log(metadata.contentType); // MIME type
-console.log(metadata.size);        // Size in bytes
-console.log(metadata.updated);     // Last modified timestamp
-console.log(metadata.metadata);    // Custom metadata
-
-// Set file metadata
-await file.setMetadata({
-  contentType: 'application/pdf',
-  metadata: {
-    processedAt: new Date().toISOString(),
-    status: 'scanned',
-  },
-});
-
-// Delete file
-await file.delete();
-// Delete with ignoreNotFound
-await file.delete({ ignoreNotFound: true });
-
-// Copy file
-await file.copy(bucket.file(`backups/clients/${clientId}/files/${fileName}`));
-// Copy to another bucket
-await file.copy(storage.bucket('archive-bucket').file('path/to/dest'));
-
-// Move file (copy + delete original)
-await file.move(bucket.file(`archive/${clientId}/files/${fileName}`));
-
-// Make file publicly readable
-await file.makePublic();
-// Public URL: https://storage.googleapis.com/{bucket}/{filePath}
-
-// Make file private again
-await file.makePrivate();
-```
-
-### Listing Files
-
-```typescript
-// List files with a prefix
-const [files] = await bucket.getFiles({
-  prefix: `clients/${clientId}/files/`,
-  maxResults: 100,
-});
-files.forEach((file) => {
-  console.log(file.name, file.metadata.size);
-});
-
-// List with pagination
-const [files, nextQuery] = await bucket.getFiles({
-  prefix: 'clients/',
-  maxResults: 100,
-  autoPaginate: false,
-});
-if (nextQuery) {
-  const [moreFiles] = await bucket.getFiles(nextQuery);
-}
-
-// List with delimiter (simulates directory listing)
-const [files2, , apiResponse] = await bucket.getFiles({
-  prefix: 'clients/',
-  delimiter: '/',
-});
-// apiResponse.prefixes contains "subdirectories"
-```
-
-### Upload from Frontend
-
-```typescript
-import { getStorage, ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-
-const storage = getStorage();
-const storageRef = ref(storage, `clients/${clientId}/files/${fileName}`);
-
-// Upload file
-const snapshot = await uploadBytes(storageRef, file, {
-  contentType: file.type,
-  customMetadata: { uploadedBy: userId },
-});
-
-// Get download URL
-const downloadURL = await getDownloadURL(snapshot.ref);
-```
-
----
+Functions run in a temp-dir sandbox: write scratch files under `os.tmpdir()` and remove
+them afterwards (`utils/export.ts` `removeFile`).

@@ -1,113 +1,91 @@
 ## 17. Error Handling Patterns
 
-### 17.1 Route Error Action
+A3 handles route errors with **error substate templates**, not per-route `error` actions.
+The only route `error` action is in `app/routes/application.ts`, and it just reports:
 
-The `error` action on a route fires when any hook rejects. It bubbles upward.
-
-```typescript
-export default class ClientRoute extends Route {
-  @action
-  error(error: Error, transition: Transition): boolean | void {
-    if (error instanceof NotFoundError) {
-      this.router.transitionTo('not-found');
-      return false; // Stop bubbling
-    }
-
-    if (error instanceof ForbiddenError) {
-      this.flashMessages.danger('You do not have permission to view this resource.');
-      this.router.transitionTo('authenticated.dashboard');
-      return false;
-    }
-
-    // Let unknown errors bubble to parent route / application error handler
-    return true;
+```ts
+@action
+override error(error: Error, { to }: Transition): boolean {
+  // exempt session route errors
+  if (to?.name !== 'session') {
+    captureException(error); // @sentry/ember
   }
+  return true; // keep bubbling → render the error template
 }
 ```
 
-### 17.2 Application-Level Error Handler
+### 17.1 Permission Denied
 
-```typescript
-export default class ApplicationRoute extends Route {
-  @service declare session: SessionService;
-  @service declare router: RouterService;
-  @service('flash-messages') declare flashMessages: FlashMessageService;
-
-  @action
-  error(error: Error, transition: Transition): boolean {
-    // Handle 401 — redirect to login
-    if (isUnauthorizedError(error)) {
-      this.session.invalidate();
-      this.router.transitionTo('login');
-      return false;
-    }
-
-    // Handle 403
-    if (isForbiddenError(error)) {
-      this.flashMessages.danger('Access denied.');
-      this.router.transitionTo('authenticated.dashboard');
-      return false;
-    }
-
-    // Handle 404
-    if (isNotFoundError(error)) {
-      this.router.transitionTo('not-found');
-      return false;
-    }
-
-    // Handle network errors
-    if (isNetworkError(error)) {
-      this.flashMessages.danger('Network error. Please check your connection.');
-      return false;
-    }
-
-    // Log unknown errors and show generic error substate
-    console.error('Unhandled route error:', error);
-    return true; // Show the error substate template
-  }
-}
-```
-
-### 17.3 Error Bubbling Order
-
-For an error in `authenticated.clients.client`:
-
-1. `authenticated.clients.client` route `error` action
-2. `authenticated.clients` route `error` action
-3. `authenticated` route `error` action
-4. `application` route `error` action
-5. Default error substate template
-
-If any handler returns `false`, bubbling stops. If all return `true` (or none
-handle it), the error substate template is shown.
-
-### 17.4 Error Recovery in Templates
-
-The error substate template receives the error as `@model`:
+Guards throw `new Error('ability-denied')` (see `reference/02-routing.md` §2.4). The tree's
+error template turns that into `<AccessDenied />`; Sentry ignores it
+(`ignoreErrors: ['ability-denied']` in `config/environment.js`).
 
 ```gts
-// app/templates/authenticated/error.gts
+// app/templates/admin/error.gts (same shape in authenticated/, tma/, tma-admin/)
+import type { TOC } from '@ember/component/template-only';
+import { MainBody } from '@trusted-american/ember';
+import AccessDenied from 'a3/components/access-denied';
+import Error from 'a3/components/error';
+import { eq } from 'ember-truth-helpers';
+
+interface AdminErrorSignature {
+  Args: {
+    model: Error;
+  };
+}
+
 <template>
-  <div class="container py-5">
-    <div class="alert alert-danger">
-      <h4>Something went wrong</h4>
-      <p>{{@model.message}}</p>
-      {{#if @model.stack}}
-        <details>
-          <summary>Technical details</summary>
-          <pre>{{@model.stack}}</pre>
-        </details>
-      {{/if}}
-      <button
-        type="button"
-        class="btn btn-primary mt-3"
-        {{on "click" this.retry}}
-      >
-        Try Again
-      </button>
-    </div>
-  </div>
-</template>
+  <MainBody>
+    {{#if (eq "ability-denied" @model.message)}}
+      <AccessDenied />
+    {{else}}
+      <Error @error={{@model}} />
+    {{/if}}
+  </MainBody>
+</template> satisfies TOC<AdminErrorSignature>;
 ```
 
----
+### 17.2 Record Not Found
+
+Detail routes add a sibling `<route>-error.gts` that distinguishes a missing document from
+other failures:
+
+```gts
+// app/templates/admin/clients/client-error.gts (abridged)
+import AdapterRecordNotFoundError from 'ember-cloud-firestore-adapter/utils/custom-errors';
+
+const isNotFoundError = (error: Error) => error instanceof AdapterRecordNotFoundError;
+
+<template>
+  {{pageTitle (t "notFound.title" model=(t "models.client.singular"))}}
+  {{breadcrumb (t "notFound.title" model=(t "models.client.singular"))}}
+
+  <MainBody>
+    {{#if (isNotFoundError @model)}}
+      <Placeholder
+        @icon={{get modelIcons "client"}}
+        @title={{t "notFound.title" model=(t "models.client.singular")}}
+        @subtitle={{t "notFound.subtitle" model=(t "models.client.singular")}}
+      />
+    {{else}}
+      <Error @error={{@model}} />
+    {{/if}}
+  </MainBody>
+</template> satisfies TOC<AdminClientsClientErrorSignature>;
+```
+
+Unknown URLs hit each tree's `not-found` wildcard route.
+
+### 17.3 Lookup Order
+
+For an error in `admin.clients.client`, Ember tries `admin/clients/client-error`,
+`admin/clients/client/error`, `admin/clients-error`, `admin/clients/error`, `admin-error`,
+`admin/error`, then `application-error`. Add the most specific template the UX needs;
+the tree-level `error.gts` covers the rest.
+
+### 17.4 Action Errors
+
+Errors from saves and deletes are handled by the `@notify(successKey, errorKey)` decorator
+(`app/utils/form-decorators.ts`), which shows the flash message and reports to Sentry — no
+`try/catch` + flash boilerplate in handlers. Use `captureException` directly only for
+background work that should fail quietly (e.g. `loadAccount` in `app/routes/tma.ts`).

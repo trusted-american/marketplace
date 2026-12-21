@@ -1,124 +1,100 @@
 ---
 name: ember-page-title-breadcrumbs
-description: ember-page-title (298 files) and ember-breadcrumb-trail (312 files) — the two most common route-level utilities in A3
-version: 0.1.0
+description: ember-page-title 9 and ember-breadcrumb-trail 2 in A3. Covers the {{pageTitle}} and {{breadcrumb}} helpers that nearly every GTS route template imports, the ' · ' title separator, the design-system BreadcrumbTrail rendered by the admin/authenticated/tma layouts, and the loading, error, and dynamic-model patterns
+version: 0.2.0
 ---
 
+# ember-page-title and ember-breadcrumb-trail in A3
 
-# ember-page-title and ember-breadcrumb-trail — Complete A3 Reference
-
-These two addons appear in nearly every route template in A3. `ember-page-title` is used in
-298 files and `ember-breadcrumb-trail` in 312 files. They work together to provide consistent
-page titles and navigation breadcrumbs across the application.
-
----
-
-## How to use this skill
-
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
-
-| File | Covers |
-|------|--------|
-| `reference/01-ember-page-title.md` | ember-page-title |
-| `reference/02-ember-breadcrumb-trail.md` | ember-breadcrumb-trail |
-| `reference/03-how-pagetitle-and-breadcrumbtrail-work-together.md` | How pageTitle and BreadcrumbTrail Work Together |
-
-## Complete A3 Route Template Skeleton
-
-This is the canonical pattern for an A3 route template that uses both addons:
+Almost every route template in `app/templates/**/*.gts` starts with the same two lines: a `{{pageTitle}}` and a `{{breadcrumb}}`. Both are **template helpers imported into the GTS file**. Route classes never define titles or breadcrumbs: there is no `breadcrumb = {…}` on a route, and nothing in `app/routes/` touches either addon.
 
 ```gts
+import { breadcrumb } from 'ember-breadcrumb-trail';
+import { t } from 'ember-intl';
 import { pageTitle } from 'ember-page-title';
-import { BreadcrumbTrail } from 'ember-breadcrumb-trail';
 
 <template>
-  {{pageTitle "Page Title Here"}}
+  {{pageTitle (t "models.client.plural")}}
+  {{breadcrumb (t "models.client.plural") route="admin.clients"}}
 
-  <div class="page-header">
-    <BreadcrumbTrail />
-    <div class="page-header-content">
-      <h1>Page Title Here</h1>
-      {{! Optional: action buttons, filters, etc. }}
-    </div>
-  </div>
-
-  <div class="page-content">
-    {{! Page body content }}
-    {{outlet}}
-  </div>
+  {{outlet}}
 </template>
 ```
 
-And the corresponding route class:
+This is the whole of `app/templates/admin/clients.gts`. Each nested template adds one more title token and one more crumb, so the trail and the tab title build up from the route hierarchy.
 
-```ts
-import Route from '@ember/routing/route';
+## pageTitle
 
-export default class MyPageRoute extends Route {
-  breadcrumb = {
-    title: 'Page Title Here',
-    route: 'my-page',
-  };
+- Import: `import { pageTitle } from 'ember-page-title';`. Strict mode has no dashed `{{page-title}}` form.
+- Separator: `config/environment.js` sets `ENV.pageTitle = { separator: ' · ' };`. The default `prepend: true` puts the deepest route first, so a client page reads `Jane Doe · Clients · Admin · A3`. Root tokens come from `app/templates/application.gts` (`{{pageTitle (t "app.name")}}`) and from each layout (`routes.admin.title`, `routes.authenticated.title`, `routes.tma.title`, `routes.tma.admin.title`).
+- Named options from the `.d.ts`: `prepend`, `front`, `replace`, `separator`. A3 doesn't use any of them. Don't start.
 
-  async model() {
-    // ...
-  }
-}
+## breadcrumb
+
+- Import: `import { breadcrumb } from 'ember-breadcrumb-trail';`. Signature: one positional title string, plus any named data.
+- The DS `BreadcrumbTrail` reads only two named keys:
+  - `route="<full.route.name>"`: links the crumb.
+  - `model=<id>`: a **single** dynamic segment. A3 passes the record's **id**, not the record.
+- The last crumb renders as the active (unlinked) item. Every crumb before it needs a `route` or it can't link.
+
+```gts
+{{! app/templates/admin/clients/client.gts }}
+{{pageTitle @model.client.name}}
+{{breadcrumb
+  @model.client.name
+  route="admin.clients.client"
+  model=@model.client.id
+}}
 ```
 
----
-## Troubleshooting
+## Title sources: use translations
 
-### Document title not updating
+| Page kind | Title expression | Example file |
+|---|---|---|
+| Section / static page | `(t "routes.<route.path>.title")` | `app/templates/admin/accounting.gts`: `(t "routes.admin.accounting.title")` |
+| Model list | `(t "models.<model>.plural")` | `app/templates/admin/clients.gts` |
+| Single record | the record's display attr (`@model.client.name`) | `app/templates/admin/clients/client.gts` |
+| New-record page | `(t "titles.create" model=(t "models.<model>.singular"))` | various `new.gts` templates |
+| Error substate | `(t "notFound.title" model=(t "models.<model>.singular"))` | `app/templates/admin/clients/client-error.gts` |
+| Loading substate | the literal `"…"` (no route) | `app/templates/admin/clients/loading.gts` |
 
-1. Check that `{{pageTitle}}` is in the TEMPLATE, not the route class.
-2. Ensure the template is actually being rendered (check `{{outlet}}`).
-3. If using a dynamic value, verify the value is tracked/reactive.
+Use the same string for the title and the crumb. When you add a new `routes.<path>.title` key, add it to `translations/routes/en-us.yml` (see the `ember-intl` skill for the namespace layout).
 
-### Breadcrumbs not appearing
+## Loading and error templates
 
-1. Verify `breadcrumb` is defined on the ROUTE class, not the controller or component.
-2. Check that `<BreadcrumbTrail />` is rendered in the template.
-3. If using a function, ensure it returns an object (not `undefined`).
-4. Check that parent routes also define breadcrumbs — gaps break the chain.
+Substate templates push a placeholder token and crumb so the trail doesn't jump while the model loads:
 
-### Duplicate breadcrumbs
+```gts
+import { MainBody, Spinner } from '@trusted-american/ember';
+import { breadcrumb } from 'ember-breadcrumb-trail';
+import { t } from 'ember-intl';
+import { pageTitle } from 'ember-page-title';
 
-1. Check for `breadcrumb` on both a parent route and its index sub-route.
-2. Ensure you are not rendering `<BreadcrumbTrail />` in multiple nested templates.
+<template>
+  {{pageTitle "…"}}
+  {{breadcrumb "…"}}
 
-### Wrong breadcrumb order
-
-1. Breadcrumbs render root-to-leaf. If the order seems wrong, check your route nesting.
-2. Verify that the `route` property in each breadcrumb matches the correct level.
-
----
-## TypeScript Types
-
-```ts
-interface BreadcrumbItem {
-  title: string;
-  route?: string;
-  model?: unknown;
-  models?: unknown[];
-  query?: Record<string, unknown>;
-  [key: string]: unknown; // Allows custom properties like `icon`
-}
-
-// On a Route class
-interface RouteWithBreadcrumb {
-  breadcrumb: BreadcrumbItem | ((model: unknown) => BreadcrumbItem | null) | null;
-}
+  <MainBody @isCentered={{true}}>
+    <Spinner @isLarge={{true}} @loadingLabel={{t "loading"}} />
+  </MainBody>
+</template>
 ```
 
----
-## Migration Notes
+## Rendering the trail: DS `BreadcrumbTrail`, layouts only
 
-| Legacy Pattern | Modern Pattern |
-|----------------|----------------|
-| `{{title "Page"}}` | `{{pageTitle "Page"}}` |
-| `this.set('breadcrumb', {...})` | `breadcrumb = {...}` (class field) |
-| `{{bread-crumbs}}` | `<BreadcrumbTrail />` |
-| `{{page-title "X"}}` (classic) | `{{pageTitle "X"}}` (GTS import) |
+The trail component comes from the design system barrel. `ember-breadcrumb-trail` exports only the `breadcrumb` and `breadcrumbs` helpers, no component.
+
+```ts
+import { BreadcrumbTrail } from '@trusted-american/ember';
+```
+
+It takes no args. Internally it renders `{{#each (breadcrumbs)}}` as a Bootstrap `nav > ol.breadcrumb` with `LinkTo` (`data-test-breadcrumb-trail`, `data-test-breadcrumb-trail-item`). The layouts already render it: `app/templates/admin.gts` (inside `main.topHeader`), `authenticated.gts`, `tma.gts`, and `tma-admin.gts`. **Don't render `<BreadcrumbTrail />` in a page template.** Only push crumbs with `{{breadcrumb}}`.
+
+## Page components that own the title
+
+Some TMA pages delegate the whole page to a component (`app/components/tma/pages/*.gts`). Those components call `{{pageTitle}}` and `{{breadcrumb}}` themselves with the same imports. That works because the helpers register while rendered, wherever they sit in the route's render tree.
+
+## Testing
+
+- Assert that the trail exists: `assert.dom('[data-test-breadcrumb-trail]').exists();` (`tests/acceptance/authenticated/index-test.ts`).
+- For the tab title, use `import { getPageTitle } from 'ember-page-title/test-support';`. It is available, but no A3 test uses it yet.

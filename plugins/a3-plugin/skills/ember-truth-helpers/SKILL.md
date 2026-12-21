@@ -1,104 +1,107 @@
 ---
 name: ember-truth-helpers
-description: Complete ember-truth-helpers reference — used in 240 A3 files. Boolean, comparison, and collection helpers for templates
-version: 0.1.0
+description: ember-truth-helpers v5 reference for A3 GTS templates — imported and, or, not, eq, notEq, gt/gte/lt/lte, xor, isArray, isEmpty, isEqual helpers (used in ~280 A3 files), their exact truthiness and return-value semantics, and A3 usage conventions
+version: 0.2.0
 ---
 
+# ember-truth-helpers (v5) in A3
 
-# ember-truth-helpers — Complete A3 Reference
+A3 templates are strict-mode `.gts` (there are no `.hbs` files in `app/`), so **every helper must be imported**.
+The dashed forms (`{{not-eq}}`, `{{is-empty}}`, `{{is-array}}`, `{{is-equal}}`) do not resolve.
 
-Used in 240 A3 files. This addon provides boolean logic, comparison, and collection helpers
-that are essential for template-level conditional rendering. These helpers eliminate the need
-for computed properties or getters for simple boolean expressions.
+```ts
+import { and, eq, not, notEq, or } from 'ember-truth-helpers';
+```
 
-**Install:** `ember install ember-truth-helpers`
-**Import (GTS):** `import { and, or, not, eq, notEq, gt, gte, lt, lte, isArray, isEmpty, isEqual } from 'ember-truth-helpers';`
+The package root is the only entry point. v5 exports exactly:
+`and`, `or`, `not`, `xor`, `eq`, `notEq`, `gt`, `gte`, `lt`, `lte`, `isArray`, `isEmpty`, `isEqual`.
 
----
+Usage in A3 is mostly `eq`, then `not`, `or`, `and`, then `notEq` and `gt`. `lt`/`lte` are rare.
+`gte`, `xor`, `isArray`, `isEmpty`, and `isEqual` are not imported anywhere in A3 today.
 
-## How to use this skill
+## Semantics (from the installed source)
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+| Helper | Returns | Notes |
+|---|---|---|
+| `(and a b …)` | the **first falsy** argument, else the last argument | Short-circuits, like `&&`. Return type narrows in Glint. |
+| `(or a b …)` | the **first truthy** argument, else the last argument | Short-circuits, like `\|\|`. Handy for fallbacks. |
+| `(not a b …)` | `true` only if **every** argument is falsy | Multiple args = "none of these". |
+| `(xor a b)` | `boolean` | Exactly two args. |
+| `(eq a b)` / `(notEq a b)` | `boolean` | Strict `===` / `!==`. `"5"` is not equal to `5`. |
+| `(gt a b)`, `gte`, `lt`, `lte` | `boolean` | Plain `>`/`>=`/`<`/`<=`. Add `forceNumber=true` to coerce both sides with `Number()`. |
+| `(isArray a b …)` | `true` if every argument is an array | Uses `isArray` from `@ember/array`. |
+| `(isEmpty a)` | `boolean` | Re-export of `isEmpty` from `@ember/utils`. |
+| `(isEqual a b)` | `boolean` | Re-export of `isEqual` from `@ember/utils` (calls `a.isEqual(b)` if defined, compares two `Date`s by time, otherwise `===`). |
 
-| File | Covers |
-|------|--------|
-| `reference/01-boolean-helpers.md` | Boolean Helpers |
-| `reference/02-comparison-helpers.md` | Comparison Helpers |
-| `reference/03-collection-helpers.md` | Collection Helpers |
-| `reference/04-combining-helpers-complex-conditions.md` | Combining Helpers — Complex Conditions |
+**Truthiness used by `and`/`or`/`not`:** an object with a boolean `isTruthy` property uses that value.
+Arrays are truthy only when `length !== 0`. Everything else uses JS `!!value`.
 
-## GTS Import Patterns
+| Value | `not` | `isEmpty` |
+|---|---|---|
+| `false` / `null` / `undefined` | `true` | `false` / `true` / `true` |
+| `0` / `NaN` | `true` | `false` |
+| `""` | `true` | `true` |
+| `" "` | `false` | `false` |
+| `[]` | **`true`** (empty arrays are falsy here) | `true` |
+| `[1]`, `{}` | `false` | `false` |
 
-In `.gts` files (Glimmer templates with strict mode), you must explicitly import each helper:
+## Real A3 patterns
+
+Enum → badge chains, the most common use (`app/components/badges/client-lost-reason.gts`):
 
 ```gts
-// Import individual helpers as needed
-import { and, or, not, eq, notEq, gt, gte, lt, lte, isArray, isEmpty, isEqual } from 'ember-truth-helpers';
+import { Badge } from '@trusted-american/ember';
+import { t } from 'ember-intl';
+import { eq } from 'ember-truth-helpers';
 
-// Then use directly in template — no curly-brace subexpression needed for the import,
-// but the helpers are used the same way in the template body.
 <template>
-  {{#if (and @isActive (not @isArchived))}}
-    <ActiveContent />
+  {{#if (eq "unqualified" @lostReason)}}
+    <Badge @label={{t "models.client.attrs.lostReason.opts.unqualified"}} />
+  {{else if (eq "inactive" @lostReason)}}
+    <Badge @label={{t "models.client.attrs.lostReason.opts.inactive"}} />
   {{/if}}
 </template>
 ```
 
-**Important:** In `.gts` strict mode, helpers must be imported or they will cause a build error.
-In classic `.hbs` templates, they are auto-resolved from the registry.
+Nullable boolean display (`app/components/bool.gts`):
 
----
-## Performance Considerations
+```gts
+<span
+  class={{if
+    (and @isStrict (eq @value null))
+    "tw:text-gray-400"
+    (if @value "tw:text-green-500" "tw:text-red-500")
+  }}
+>
+```
 
-1. **Helpers are re-evaluated on every render cycle** where their inputs change. For complex
-   conditions that depend on many tracked properties, consider moving the logic to a getter
-   on the component class.
+Composed conditions (`app/components/dashboard/onboarding-alert.gts`,
+`app/components/badges/stripe/invoice-status.gts`, `app/components/change-list.gts`):
 
-2. **Deeply nested helper expressions** (4+ levels deep) become hard to read. Refactor to
-   a getter:
-   ```ts
-   // Instead of: {{if (and (or (eq a b) (gt c d)) (not (isEmpty e))) ...}}
-   get shouldShowPanel(): boolean {
-     return (this.a === this.b || this.c > this.d) && !isEmpty(this.e);
-   }
-   ```
+```gts
+{{#if (and (not @user.permission.isAdmin) (not @user.isContracted))}} … {{/if}}
+{{else if (and (eq "paid" @status) (gt @charge.amountRefunded 0))}}
+{{if (or value (eq false value)) value (t "blank")}}
+```
 
-3. **Each helper invocation is a function call.** For hot paths rendered in large `{{#each}}`
-   loops (100+ items), prefer a getter or pre-computed array.
+Pluralization guards (`app/components/batch-editor.gts`, `app/components/csv-import.gts`): `(notEq 1 @selected.length)`.
 
----
-## Truthiness Reference Table
+## Conventions
 
-| Value | `not` | `is-empty` | `eq` (to null) | Notes |
-|-------|-------|------------|-----------------|-------|
-| `true` | `false` | `false` | `false` | |
-| `false` | `true` | `false` | `false` | `false` is NOT empty |
-| `null` | `true` | `true` | `true` | |
-| `undefined` | `true` | `true` | `false` | Strict equality |
-| `0` | `true` | `false` | `false` | `0` is falsy but NOT empty |
-| `""` | `true` | `true` | `false` | Empty string is empty |
-| `" "` | `false` | `false` | `false` | Whitespace is truthy and not empty |
-| `[]` | `false` | `true` | `false` | Empty array is truthy but empty |
-| `[1]` | `false` | `false` | `false` | |
-| `NaN` | `true` | `false` | `false` | `NaN` is falsy but NOT empty |
+- Import only the helpers the file uses, in one named import from `'ember-truth-helpers'`.
+- Anything truth-helpers doesn't cover (such as "array includes") is a small plain function in the same `.gts`
+  file, called as a helper. From `app/components/client-status-progress.gts`:
 
----
-## Common Mistakes Summary
+  ```ts
+  const includes = <T,>(item: T, arr?: T[]) => arr?.includes(item);
+  // template: (and @client.isSaving (includes "status" @client.changedKeys))
+  ```
 
-1. **Using `and`/`or` where `if` suffices:** `{{if @value "yes" "no"}}` does not need
-   `{{if (and @value) "yes" "no"}}`.
+- When a condition nests 3+ helpers deep or appears in several places, move it to a getter on the component.
+- Remember that `or` returns a value, not a boolean. `@flag={{or @a @b}}` passes whichever value won.
+  Wrap it in `(not (not …))` or use a getter if the receiver requires a strict `boolean`.
 
-2. **Forgetting that `or` returns the VALUE, not a boolean:** `{{or @name "default"}}` returns
-   `@name` if truthy, not `true`. This is usually fine but matters when the result is used
-   as a boolean argument.
+## Related
 
-3. **Type mismatches with `eq`:** `{{eq @stringValue 5}}` is always false if `@stringValue`
-   is `"5"`. Ensure consistent types.
-
-4. **Using `is-empty` for boolean checks:** `{{is-empty false}}` is `false`. Use `{{not @value}}`
-   to check for falsy values.
-
-5. **Over-nesting:** More than 3 levels of nesting becomes unreadable. Move complex logic
-   to a getter.
+- `glimmer-gts` skill: strict-mode imports, plain-function helpers.
+- `ember-helpers` skill: `fn`, `hash`, `array`, `get`, `concat` from `@ember/helper`.

@@ -1,84 +1,46 @@
 ## @ember/object
 
-### `action` — Bind Action Context
+`import { action, get, set, notifyPropertyChange } from '@ember/object';`
 
-**Import:** `import { action } from '@ember/object';`
+### `action`
 
-**What it does:** A decorator that binds a method's `this` context to the class instance.
-This ensures the method works correctly when passed as a callback to child components or
-DOM event handlers.
+Binds a method to its instance. In A3 it is almost always stacked with another decorator —
+decorators can't be applied to arrow-function fields:
 
-**JavaScript signature:**
 ```ts
-class MyComponent extends Component {
-  @action
-  handleClick() {
-    // `this` is guaranteed to be the component instance
-  }
+// app/controllers/admin/agencies/index.ts
+@action
+@confirm(tKey('models.agency.actions.delete.confirm'))
+@notify(
+  tKey('models.agency.actions.delete.success'),
+  tKey('models.agency.actions.delete.error'),
+)
+async delete(agency: AgencyModel) {
+  // …
+  await agency.destroyRecord();
+  await this.model.agencies.update();
 }
+
+// plain handlers in the same class are arrow fields
+cancel = (agency?: AgencyModel) => {
+  agency?.rollbackAttributes();
+  this.agency = undefined;
+};
 ```
 
-**When to use:**
-- Any method that will be passed to a child component as an argument
-- Any method used with the `{{on}}` modifier
-- Any method used with `{{fn}}`
+`@action` must come **first** (outermost). `@checkValidity` from
+`@trusted-american/ember/utils/check-validity` is stacked the same way
+(`app/components/form.gts`).
 
-**When NOT to use:**
-- Arrow function class fields already have bound context — `@action` is redundant on them
-- Private methods that are only called internally via `this.methodName()`
+### `get`, `set`
 
-**A3 patterns:**
+Path access on objects, still used for dynamic keys:
+`get(last, this.sortBy as string)` in `app/controllers/-paginated.ts`. Prefer plain property
+access everywhere else; `this.set()` does not exist on native classes.
 
-Standard action pattern in A3 components:
-```gts
-import Component from '@glimmer/component';
-import { action } from '@ember/object';
-import { tracked } from '@glimmer/tracking';
-import { on } from '@ember/modifier';
+### `notifyPropertyChange`
 
-export default class EmployeeFilter extends Component {
-  @tracked searchTerm = '';
+Forces dependents of an untracked property to recompute. Prefer a `@tracked` field (reassigned
+on change) in new code.
 
-  @action
-  updateSearch(event: Event) {
-    this.searchTerm = (event.target as HTMLInputElement).value;
-    this.args.onSearch?.(this.searchTerm);
-  }
-
-  @action
-  clearSearch() {
-    this.searchTerm = '';
-    this.args.onSearch?.('');
-  }
-
-  <template>
-    <div class="filter-bar">
-      <input
-        value={{this.searchTerm}}
-        {{on "input" this.updateSearch}}
-      />
-      <button {{on "click" this.clearSearch}}>Clear</button>
-    </div>
-  </template>
-}
-```
-
-**Arrow functions as alternative (also common in A3):**
-```gts
-export default class EmployeeFilter extends Component {
-  @tracked searchTerm = '';
-
-  updateSearch = (event: Event) => {
-    this.searchTerm = (event.target as HTMLInputElement).value;
-  };
-}
-```
-
-Both patterns are used in A3. The `@action` decorator is the traditional approach;
-arrow function fields are becoming more common in newer code.
-
-**Common mistakes:**
-- Forgetting `@action` and then getting `this is undefined` errors in callbacks.
-- Using `@action` on getters — it only applies to methods.
-
----
+No `computed`, observers, or `EmberObject.extend` in new code.

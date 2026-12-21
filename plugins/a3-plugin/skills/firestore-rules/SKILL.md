@@ -1,172 +1,163 @@
 ---
 name: firestore-rules
-description: Firestore security rules reference — rule syntax, helper functions, A3's permission model, and common patterns for collection-level access control
-version: 0.2.0
+description: A3 Firestore and Storage security rules — the real helper library at the top of firestore.rules (isAuth, isAdmin, hasPermission, isEnabled, isOwner, isAgencyPrincipal, hasKeys, changedKeys, baseCreate, baseUpdate, valid), the standard match-block shape for flat camelCase collections, storage.rules, mocha rules tests on the demo-rules emulator project, and the retired-collection procedure
+version: 0.3.0
 ---
 
-
-# Firestore Security Rules Reference
+# Firestore Security Rules (A3)
 
 ## How to use this skill
 
-This file is an **index**. The detail lives in `reference/` so you load only what the
-task needs. Find your topic below, read that one file, and stop. Never read the whole
-`reference/` directory, and never read a reference file "for background".
+This file is an **index** plus the facts you need for most rule changes. Read one
+reference file only when the task needs it; never read the whole `reference/` directory.
 
 | File | Covers |
 |------|--------|
-| `reference/03-match-statements-exhaustive-reference.md` | Match Statements — Exhaustive Reference |
-| `reference/05-request-object-exhaustive-reference.md` | Request Object — Exhaustive Reference |
-| `reference/07-built-in-functions-complete-reference.md` | Built-In Functions — Complete Reference |
-| `reference/08-data-validation-patterns.md` | Data Validation Patterns |
-| `reference/11-security-anti-patterns-to-avoid.md` | Security Anti-Patterns to Avoid |
-| `reference/12-testing-rules-with-emulator.md` | Testing Rules with Emulator |
-| `reference/13-a3-s-complete-helper-function-library.md` | A3's Complete Helper Function Library |
-| `reference/14-rules-for-every-collection-type-in-a3.md` | Rules for Every Collection Type in A3 |
-| `reference/15-performance-considerations.md` | Performance Considerations |
+| `reference/01-rules-language.md` | Generic rules language: operations, `request`/`resource`, types, map/list/string functions, `get`/`exists`, limits |
+| `reference/02-a3-helpers.md` | Every top-level helper in `firestore.rules`, verbatim, with what each one really checks |
+| `reference/03-a3-match-patterns.md` | Real match blocks to copy: admin-only, permission-or-owner, child-of-parent, files, anonymous create, server-only; retiring a collection |
+| `reference/04-testing.md` | Rules tests (`functions/src/tests/rules/*-test.ts`) and behavioural ability unit tests |
+| `reference/05-storage-rules.md` | `storage.rules` helpers, path shape, and how it pairs with `FileModel` |
+| `reference/06-anti-patterns-and-performance.md` | Mistakes that deny everything or open a hole, and the `get()` budget |
 
-## Overview
+## The files
 
-Firestore security rules control who can read/write documents. In A3, the rules file (`firestore.rules`) is ~101KB covering all collections. Rules are deployed with `firebase deploy --only firestore:rules`. Every read and write operation that flows through `ember-cloud-firestore-adapter` is evaluated against these rules server-side.
+- `firestore.rules` at the A3 repo root (~145 KB, `rules_version = '2'`, ~90 top-level
+  `match` blocks). Helpers are defined once at the top of
+  `match /databases/{database}/documents`; each collection then gets one flat block.
+- `storage.rules` (~15 KB) — its own, smaller helper set (`isAuth`, `authUser`, `isAdmin`,
+  `hasPermission`, `small`).
+- `firestore.indexes.json` — composite indexes.
+- All three ship with the release deploy (a published GitHub release runs
+  `firebase deploy --force`). That is a human step: never deploy rules yourself.
 
-**Rules version**: `rules_version = '2';` (required for collection group queries and recursive wildcards)
+## How app writes reach the rules
 
----
-## Rule Structure
+Knowing what the adapter sends is what makes a rule pass or fail:
+
+- Collections are **flat, top-level, camelCase plural** of the model name
+  (`client-note` → `clientNotes`). There are no subcollections; a child record points at
+  its parent with a reference field (`client`, `enrollment`, …).
+- Every save is a `writeBatch` with `set(docRef, wholeRecord, { merge: true })` — the
+  whole serialized record, not just changed fields. `request.resource.data` (aliased
+  `body()`) is the full merged document, so create rules check the key set with
+  `hasKeys(...)` and update rules check what changed with `changedKeys(...)`.
+- `belongsTo` fields arrive as `DocumentReference`s → check with `is path`, and compare to
+  the caller with `get(ref).id == request.auth.uid` (that is what `isOwner` does) or a
+  path literal. They are never uid strings. `hasMany` fields are never written.
+- `BaseModel` records carry `createdAt`, `createdBy`, `modifiedAt`, `modifiedBy`
+  (`baseKeys()`). On create the `null-timestamp` transform sends `serverTimestamp()` for
+  `createdAt` (so `createdAt == request.time`) and `modifiedAt: null`; on update it sends
+  `serverTimestamp()` for `modifiedAt`, and the application serializer drops `createdAt`
+  from the payload so the stored value survives the merge.
+
+## Helpers (top of `firestore.rules`)
+
+| Helper | Meaning |
+|--------|---------|
+| `isAuth()` | `request.auth != null` |
+| `authUser()` | `get(users/$(request.auth.uid)).data` |
+| `isAdmin()` | signed in and `authUser().permission.isAdmin` |
+| `hasPermission(key)` | `isAdmin() && authUser().permission[key]` — flags only count for admins |
+| `isEnabled()` | signed in and `authUser().isEnabled` |
+| `isOwner(ownerKey, resource)` | `get(resource.data[ownerKey]).id == request.auth.uid` |
+| `isAgencyPrincipal(agencyRef)` / `isAgencyAssociate(agencyRef)` | caller is `user`/`principal2..5` (and, for associate, `associate..associate3`) on the agency |
+| `isGroupAssociate(groupRef)`, `isGroupMember(groupRef)`, `namesMe(res, key)` | group seats; `namesMe` is the null-safe path comparison |
+| `body()` | `request.resource.data` |
+| `hasKeys(keys)` | `body().keys().hasOnly(keys)` |
+| `changedKeys(keys)` | `body().diff(resource.data).affectedKeys().hasOnly(keys)` |
+| `unchanged(key)` | `body()[key] == resource.data[key]` |
+| `baseKeys()` | `['createdAt', 'createdBy', 'modifiedAt', 'modifiedBy']` |
+| `baseCreate()` / `baseCreateAnonymous()` / `baseUpdate()` | base-field shape on create (signed in / signed out) and update |
+| `isOwnStoragePath(value, collection, docId)` | a file `url` is its own `<collection>/<docId>/…` object (create only) |
+
+There is no `isSuper()`, `isAuthenticated()`, `getUserDoc()` or `onlyAllowedFields()` in
+A3. Full source and caveats: `reference/02-a3-helpers.md`.
+
+## The standard block
+
+Copy the shape of `match /knowledgeHubCategories` (admin-managed, agents read live ones):
 
 ```
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-
-    // Helper functions defined here (available to all rules below)
-    function isAuthenticated() { ... }
-    function isAdmin() { ... }
-
-    // Collection-level rules
-    match /clients/{clientId} {
-      allow read: if isAuthenticated();
-      allow create: if isAdmin();
-      allow update: if isAdmin() || isOwner(resource);
-      allow delete: if isSuper();
-
-      // Subcollection rules
-      match /notes/{noteId} {
-        allow read, write: if isAuthenticated();
-      }
-    }
+match /knowledgeHubCategories/{knowledgeHubCategory} {
+  function valid() {
+    return body().title is string
+        && (body().subtitle is string || body().subtitle == null)
+        && body().order is number
+        && body().isArchived is bool;
   }
+  allow create:
+    if isAdmin()
+    && hasKeys(baseKeys().concat(['title', 'subtitle', 'order', 'isArchived']))
+    && baseCreate()
+    && valid();
+  allow read:
+    if isAdmin()
+    || (isEnabled() && resource.data.isArchived == false);
+  allow update:
+    if isAdmin()
+    && changedKeys(baseKeys().concat(['title', 'subtitle', 'order', 'isArchived']))
+    && baseUpdate()
+    && valid();
+  allow delete:
+    if isAdmin();
 }
 ```
 
----
-## Operations — Complete Reference
+Rules of thumb:
 
-### Read Operations
+- The key list in `hasKeys`/`changedKeys` is **every attribute and belongsTo on the
+  model** (minus `serialize: false` attrs). A new model attribute without a rules change
+  fails every save.
+- `valid()` is per-block, types every field, and allows `null` wherever the model can
+  hold null. Enums use `in [...]`.
+- Admin staff go through `hasPermission('canXxx')` (flag on `app/models/permission.ts`);
+  agents go through ownership (`isOwner('user', resource)`, `isOwner('user',
+  get(resource.data.client))`, agency/group helpers) and `isEnabled()`.
+- Rules are not filters: a list query must be provably within the read rule. Agent
+  queries therefore pin the owner (`where('user', '==', doc(db, 'users', uid))`) or the
+  visibility flag (`where('isArchived', '==', false)` for the block above).
+- Pin what a write must not move with `unchanged('field')`, and authorize child-record
+  updates on `resource.data.<parent>`, never `body().<parent>` (see `match
+  /enrollmentFiles`).
+- Server-only collections are `allow read, write: if false;` (e.g. `purls`,
+  `groupPurchases`) and are written by Cloud Functions with the Admin SDK.
 
-```
-allow read;    // Shorthand for get + list
+More shapes (permission-or-owner, child-of-client, files, anonymous client-form create):
+`reference/03-a3-match-patterns.md`.
 
-allow get;     // Single document reads: getDoc(), findRecord()
-               // Applies when client requests a specific document by path
+## Keep the ability in step
 
-allow list;    // Collection queries: getDocs(), query(), findAll()
-               // Applies when client queries a collection with filters/ordering
-               // IMPORTANT: 'get' and 'list' are evaluated independently.
-               // A user can have 'get' access but NOT 'list' access, meaning
-               // they can read a document by ID but cannot query the collection.
-```
+Every block has a matching `app/abilities/<model>.ts` (see the `auth-permissions` skill).
+`canCreate/canRead/canUpdate/canDelete` should grant what the rule grants: the ability
+hides UI, the rule is the enforcement. Comments on both sides say "Mirrors the
+`clientNotes` create rule" — keep that habit. When you add a `canXxx` flag, add it to
+`app/models/permission.ts`, `functions/src/models/permission.ts`, and the permission
+editor/pane components, or nobody can grant it.
 
-### Write Operations
+## Tests (written, never run locally)
 
-```
-allow write;    // Shorthand for create + update + delete
+- Rules tests: mocha files in `functions/src/tests/rules/<collection>-test.ts` using
+  `rulesEnv`/`seed`/`seedUser`/`as`/`anonymous`/`baseCreate`/`baseUpdate`/`uniq` from
+  `./setup.js`; they load the real `firestore.rules` into the emulator under project
+  `demo-rules`. **Register the file in `functions/src/tests/index.ts`** or it never runs.
+  CI runs them in the "Test (Functions)" job (`pnpm test:functions`).
+- Ability unit tests: `tests/unit/abilities/<model>-test.ts`.
 
-allow create;   // New document creation: setDoc() on non-existent doc, createRecord()
-                // request.resource.data contains the incoming data
-                // resource is null (document does not exist yet)
+Details and a skeleton: `reference/04-testing.md`.
 
-allow update;   // Modify existing document: updateDoc(), record.save() on existing
-                // request.resource.data contains the COMPLETE document after merge
-                // resource.data contains the CURRENT document data before change
+## Retiring a collection or field
 
-allow delete;   // Remove document: deleteDoc(), record.deleteRecord() + save()
-                // request.resource is null (no incoming data)
-                // resource.data contains the document being deleted
-```
+From `docs/legacy/README.md`: in the PR that removes a model, rules block, or fields, add
+a `docs/legacy/<page>.md` (status, what it was, document shape taken from the model and
+rules block before deletion, references, replacement, cleanup) and a row in the README
+table. Removing a `match` block makes the collection deny-by-default; dropping its
+indexes from `firestore.indexes.json` deletes them on the next release deploy. When you
+remove fields from a retained model, keep them in the `hasKeys`/`changedKeys` allowlists
+for one release (comment why), because tabs on the previous build still send them.
 
----
-## Resource Object — Exhaustive Reference
+## Further reading
 
-The `resource` object represents the CURRENT state of the document in the database.
-
-```
-resource                   // null for create operations (document doesn't exist yet)
-                           // Available for get, list, update, delete
-
-resource.data              // Map of all current field values
-resource.data.fieldName    // Access a specific field value
-
-resource.id                // Document ID (string): "client_abc"
-                           // Same as the wildcard variable in the match statement
-
-resource.__name__          // Full document path (path type)
-                           // Example: /databases/(default)/documents/clients/client_abc
-```
-
----
-## Rate Limiting Patterns
-
-```
-// Time-based write limiting:
-// Prevent updates more frequently than once per minute
-allow update: if
-  request.time - resource.data.modifiedAt > duration.value(1, 'm');
-
-// Prevent creation more frequently than once per second per user
-// (requires a "last-action" document per user)
-allow create: if
-  !exists(/databases/$(database)/documents/rate-limits/$(request.auth.uid)) ||
-  request.time - get(/databases/$(database)/documents/rate-limits/$(request.auth.uid)).data.lastCreate > duration.value(1, 's');
-
-// Query limit enforcement to prevent expensive scans:
-allow list: if
-  request.query.limit != null &&
-  request.query.limit <= 100;
-```
-
----
-## Batch/Transaction Rule Evaluation
-
-When a client sends a batch write or transaction, each document operation in the batch is evaluated independently against the rules. All operations must pass for the batch to succeed.
-
-```
-// Batch write with 3 operations:
-// 1. Create /clients/client_abc       → evaluated against /clients/{clientId} create rules
-// 2. Update /counters/clientCount     → evaluated against /counters/{counterId} update rules
-// 3. Create /activities/activity_xyz  → evaluated against /activities/{activityId} create rules
-// ALL THREE must pass, or the entire batch is rejected.
-
-// getAfter() is useful here — validate state AFTER all batch operations:
-match /counters/{counterId} {
-  allow update: if
-    getAfter(/databases/$(database)/documents/counters/$(counterId)).data.count ==
-    get(/databases/$(database)/documents/counters/$(counterId)).data.count + 1;
-}
-```
-
-**Transaction-specific behavior:**
-- Transactions are retried up to 5 times if there's a contention conflict
-- Rules are re-evaluated on each retry
-- `getAfter()` reflects the projected state after ALL writes in the transaction
-- `exists()` and `get()` reflect the state BEFORE the transaction (pre-transaction reads)
-
----
-## Further Investigation
-
-- **Firestore Rules Docs**: https://firebase.google.com/docs/firestore/security/get-started
-- **Rules Language Reference**: https://firebase.google.com/docs/firestore/security/rules-conditions
-- **Rules Unit Testing**: https://firebase.google.com/docs/firestore/security/test-rules-emulator
-- **Security Rules Cookbook**: https://firebase.google.com/docs/firestore/security/rules-query
-- **Custom Claims**: https://firebase.google.com/docs/auth/admin/custom-claims
-- **Batch Write Rules**: https://firebase.google.com/docs/firestore/security/rules-conditions#batch_writes
+- Rules language: https://firebase.google.com/docs/firestore/security/rules-conditions
+- Rules and queries: https://firebase.google.com/docs/firestore/security/rules-query
+- Unit testing rules: https://firebase.google.com/docs/rules/unit-tests

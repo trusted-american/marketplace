@@ -1,5 +1,5 @@
 ---
-description: Standalone model specialist — create Ember Data models, adapters, serializers, and Firestore document schemas for A3
+description: Standalone model specialist — create or change WarpDrive models (BaseModel/FileModel/NoteModel), serializers and Firestore document shapes for A3, paired with abilities and rules
 argument-hint: <model-description-or-question>
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Agent
 ---
@@ -17,23 +17,35 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 ## Behavior
 
-1. **Understand the request**: New model, modify existing, or data layer advice
-2. **Read base.ts**: Understand the base model pattern
-3. **Investigate A3**: `grep -n` for 1-2 similar models and read only the relevant range
-4. **Ask clarifying questions**:
-   - What Firestore collection name?
-   - What fields and types?
-   - What relationships to existing models?
-   - Does it need -file and -note sub-models?
-   - Does it need a custom adapter (Cloud Function data source)?
-   - Does it need a custom serializer?
-5. **Spawn model-writer agent** with full context
-6. **Self-review**: Verify Firestore document structure is sensible
-7. **Deliver**: Present model, adapter (if needed), serializer (if needed)
+1. **Understand the request**: a new model, a change to an existing one, or data-layer advice.
+2. **Read the bases**: `app/models/base.ts` and `app/models/-model.ts` (grep, then `sed -n`).
+3. **Investigate A3**: `grep -n` for 1-2 similar models (`knowledge-hub-category.ts` for a
+   simple collection; `client-file.ts` / `contract-note.ts` for companions) and read only
+   the relevant range.
+4. **Ask clarifying questions** only where the answer can't be derived:
+   - What fields and types? Which are nullable? Which are written only by Cloud Functions
+     triggers (those become `serialize: false`)?
+   - Which relationships to existing models, and what is the inverse property on each side?
+   - Does it need `-file` and/or `-note` companion models?
+   - Who may read and write it (needed for the ability and rules)?
+   - Is it backed by Firestore (the default) or by a Cloud Function / third-party REST API?
+
+   Don't ask for the collection name or the id format. Both are derived from the model
+   name (`camelize(pluralize())`, `<4-char prefix>_<auto-id>`).
+5. **Spawn the model-writer agent** with the answers, the sibling paths and `templates/model.md`.
+6. **Pair it with access control**: a new Firestore model, or a new attribute on one, needs
+   a `firestore.rules` change, because every save sends every attribute. Spawn the
+   ability-writer in the same change (ability, rules block, storage block for file models,
+   rules test, ability test), or suggest `/ability`.
+7. **Self-review**: imports from `@warp-drive/legacy/model`, the right base class, generics
+   with `async: true`, camelCase inverses, `declare [Type]`, no subcollections, and rules
+   allowlists covering every attribute.
+8. **Deliver**: present the model, companion models, tests and any serializer (only for
+   `serialize: false` fields).
 
 ## When to Escalate
 
-If the model needs Firestore rules, Cloud Function triggers, or new routes, suggest `/orchestrate`.
+If the model also needs Cloud Function triggers, new routes or UI, suggest `/orchestrate`.
 
 ## Context Discipline
 
@@ -47,8 +59,10 @@ If the model needs Firestore rules, Cloud Function triggers, or new routes, sugg
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Never verify locally.
+- Never deploy. Rules, indexes and functions go live only through a human-published release.

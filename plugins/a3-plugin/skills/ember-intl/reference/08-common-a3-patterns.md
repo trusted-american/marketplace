@@ -1,159 +1,136 @@
-## 7. Common A3 Patterns
+## Common A3 Patterns
 
-### 7.1 Flash Messages with Intl
+All excerpts are from A3. Copy the shape, but check the key exists in the YAML first.
 
-Always use translated strings for flash messages:
+### Route title + breadcrumb
 
-```typescript
-import { service } from '@ember/service';
-import type IntlService from 'ember-intl/services/intl';
-import type FlashMessageService from 'ember-cli-flash/services/flash-messages';
+```gts
+import { breadcrumb } from 'ember-breadcrumb-trail';
+import { t } from 'ember-intl';
+import { pageTitle } from 'ember-page-title';
 
-export default class EnrollmentController extends Controller {
-  @service declare intl: IntlService;
-  @service declare flashMessages: FlashMessageService;
+<template>
+  {{pageTitle (t "routes.admin.accounting.title")}}
+  {{breadcrumb (t "routes.admin.accounting.title") route="admin.accounting"}}
+  {{outlet}}
+</template>
+```
 
-  @action
-  async save() {
-    try {
-      await this.model.save();
-      this.flashMessages.success(this.intl.t('messages.saved'));
-    } catch (error) {
-      this.flashMessages.danger(this.intl.t('messages.saveFailed'));
-    }
-  }
+See `ember-page-title-breadcrumbs` for both helpers.
 
-  @action
-  async delete() {
-    await this.model.destroyRecord();
-    this.flashMessages.success(this.intl.t('messages.deleted'));
-  }
+### Form labels from model attrs
+
+```gts
+<FormInput
+  @value={{@model.firstName}}
+  @label={{t "models.client.attrs.firstName.label"}}
+  @invalidLabel={{t "models.client.attrs.firstName.invalidLabel"}}
+  @requiredLabel={{t "buttons.required"}}
+  @onChange={{fn (mut @model.firstName)}}
+  placeholder={{t "models.client.attrs.firstName.placeholder"}}
+/>
+```
+
+### Generic titles with a model argument
+
+```gts
+{{t "titles.create" model=(t "models.client.singular")}}       {{! "Create a New Contact" }}
+{{t "notFound.title" model=@modelNameTranslation}}
+<aside.item @route="admin.agencies" @label={{t "models.agency.plural"}} … />  {{! app/components/admin-nav.gts }}
+```
+
+### Enum values (`opts`)
+
+One literal key per value, so the linter can see every one:
+
+```gts
+{{! app/components/badges/client-lost-reason.gts }}
+{{#if (eq "unqualified" @lostReason)}}
+  <Badge @label={{t "models.client.attrs.lostReason.opts.unqualified"}} />
+{{else if (eq "inactive" @lostReason)}}
+  <Badge @label={{t "models.client.attrs.lostReason.opts.inactive"}} />
+{{/if}}
+```
+
+For longer lists, use a `tKey` map typed by the union and translate the looked-up value:
+
+```ts
+// app/components/admin/remediation-duplicate-contact-group.gts
+import { get } from '@ember/helper';
+import { t, tKey } from 'ember-intl';
+
+/** Literal keys, so `no-unused-keys` can see them. */
+const REASON_LABELS: Record<DuplicateContactReason, string> = {
+  'medicare-number': tKey(
+    'routes.admin.remediation.duplicateContacts.reason.medicareNumber',
+  ),
+  phone: tKey('routes.admin.remediation.duplicateContacts.reason.phone'),
+  // …
+};
+// <template> … {{t (get REASON_LABELS reason)}} … </template>
+```
+
+A few older templates use `{{t (concat "models.ticket.attrs.category.opts." category)}}`. Those keys
+look unused to the linter, so don't add new ones like that.
+
+### Action feedback (flash) keys
+
+```ts
+@action
+@confirm(tKey('models.statement.actions.publish.confirm'))
+@loading(tKey('models.statement.actions.publish.loading'))
+@notify(
+  tKey('models.statement.actions.publish.success'),
+  tKey('models.statement.actions.publish.error'),
+)
+async publish(statement: StatementModel) {
+  await statement.publish();
 }
 ```
 
-### 7.2 Form Labels
-
-```gts
-import { t } from 'ember-intl';
-
-<template>
-  <FormInput @label={{t "clients.fields.firstName"}} @value={{@model.firstName}} />
-  <FormInput @label={{t "clients.fields.lastName"}} @value={{@model.lastName}} />
-  <FormInput @label={{t "clients.fields.email"}} @value={{@model.email}} type="email" />
-  <FormInput @label={{t "clients.fields.phone"}} @value={{@model.phone}} type="tel" />
-  <FormInput @label={{t "enrollments.fields.effectiveDate"}} @value={{@model.effectiveDate}} type="date" />
-</template>
-```
-
-### 7.3 Status Badges with Dynamic Key Construction
-
-```gts
-import { t } from 'ember-intl';
-import { concat } from '@ember/helper';
-
-<template>
-  {{! Dynamic translation key based on status value }}
-  <StatusBadge @label={{t (concat "enrollments.status." @status)}} @status={{@status}} />
-
-  {{! This resolves to t("enrollments.status.active"), t("enrollments.status.pending"), etc. }}
-</template>
-```
-
-In JavaScript:
-```typescript
-get statusLabel() {
-  return this.intl.t(`enrollments.status.${this.args.status}`);
-}
-```
-
-### 7.4 Page Titles
-
-```gts
-import { t } from 'ember-intl';
-import pageTitle from 'ember-page-title/helpers/page-title';
-
-<template>
-  {{pageTitle (t "enrollments.title")}}
-
-  <h1>{{t "enrollments.title"}}</h1>
-</template>
-```
-
-### 7.5 Pluralized Counts
-
-```gts
-import { t } from 'ember-intl';
-
-<template>
-  <div class="results-header">
-    {{t "enrollments.count" count=@items.length}}
-    {{! With 0 items:  "No enrollments" }}
-    {{! With 1 item:   "1 enrollment" }}
-    {{! With 5 items:  "5 enrollments" }}
-  </div>
-</template>
-```
-
-Translation:
 ```yaml
-enrollments:
-  count: "{count, plural, =0 {No enrollments} one {1 enrollment} other {{count} enrollments}}"
+# translations/models/en-us.yml → statement.actions
+publish:
+  confirm: Are you sure you want to publish this statement? This will make it available to the payee.
+  loading: Publishing statement        # @loading appends "…" itself
+  success: Published statement
+  error: Could not publish statement
 ```
 
-### 7.6 Currency Display
+See the `ember-cli-flash` skill for decorator behavior.
+
+### Counts (plural)
+
+```yaml
+# translations/components/en-us.yml
+enrollmentLogLooseFiles:
+  title: "{count, plural, one {# file} other {# files}} won't be attached to a row"
+statusHistory:
+  days: '{count, plural, one {# day} other {# days}}'
+```
+
+```gts
+{{t "components.enrollmentLogLooseFiles.title" count=@files.length}}
+```
+
+### Currency
 
 ```gts
 import { formatNumber } from 'ember-intl';
 
-<template>
-  {{! Monthly premium }}
-  <span class="premium">
-    {{format-number @premium style="currency" currency="USD"}}
-  </span>
-  {{! Output: $1,234.56 }}
-
-  {{! Annual premium }}
-  <span class="annual">
-    {{format-number @annualPremium style="currency" currency="USD" minimumFractionDigits=0 maximumFractionDigits=0}}
-  </span>
-  {{! Output: $14,815 }}
-</template>
+{{formatNumber amount style="currency" currency="USD"}}   {{! app/components/lists/statement.gts }}
 ```
 
-### 7.7 Date Display
+### Trusted HTML in a translation
+
+```yaml
+# components.contractingForm.licenses.alert
+alert: Please provide the basic license information for your resident license of <strong>{state}</strong>.<br />…
+```
 
 ```gts
-<template>
-  {{! Effective date }}
-  <span>{{format-date @effectiveDate dateStyle="medium"}}</span>
-  {{! Output: Mar 26, 2026 }}
-
-  {{! Created at with time }}
-  <span>{{format-date @createdAt dateStyle="medium" timeStyle="short"}}</span>
-  {{! Output: Mar 26, 2026, 3:30 PM }}
-
-  {{! Short date for tables }}
-  <td>{{format-date @date dateStyle="short"}}</td>
-  {{! Output: 3/26/26 }}
-</template>
+{{t "components.contractingForm.licenses.alert" state=@user.residentAddress.state htmlSafe=true}}
 ```
 
-### 7.8 Relative Time
-
-```gts
-<template>
-  {{! Days until expiration }}
-  {{format-relative @daysUntilExpiry unit="day"}}
-  {{! Output: "in 30 days" or "3 days ago" }}
-
-  {{! Last updated }}
-  {{format-relative @daysSinceUpdate unit="day" numeric="auto"}}
-  {{! Output: "yesterday" or "3 days ago" }}
-
-  {{! Recently modified }}
-  {{format-relative @hoursSinceModified unit="hour" numeric="auto"}}
-  {{! Output: "2 hours ago" }}
-</template>
-```
-
----
+ember-intl escapes the interpolated arguments when `htmlSafe=true`, but still never pass
+user-authored HTML. Keep markup in the translation and data in arguments.

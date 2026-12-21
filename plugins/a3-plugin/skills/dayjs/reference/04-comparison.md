@@ -1,93 +1,55 @@
 ## Comparison
 
-### isBefore / isAfter / isSame
+### isBefore / isAfter / isSame (core)
 
 ```ts
 const a = dayjs('2024-03-15');
 const b = dayjs('2024-03-20');
 
-a.isBefore(b);                    // true
-a.isAfter(b);                     // false
-a.isSame(b);                      // false
-
-// With granularity
-a.isBefore(b, 'month');           // false (same month)
-a.isBefore(b, 'day');             // true
-a.isSame('2024-03-15', 'day');    // true
-a.isSame('2024-03-01', 'month'); // true (same month)
-a.isSame('2024-01-01', 'year');  // true (same year)
+a.isBefore(b); // true
+a.isAfter(b); // false
+a.isSame(b, 'month'); // true — granularity: year, month, week, day, hour, minute, second
 ```
 
-**Granularity options:** `year`, `month`, `week`, `day`, `hour`, `minute`, `second`
-
-### isBetween
-
-Requires `isBetween` plugin:
+They accept a Dayjs, `Date`, string or number. A real example from
+`app/models/enrollment.ts`:
 
 ```ts
-import dayjs from 'dayjs';
-import isBetween from 'dayjs/plugin/isBetween';
-dayjs.extend(isBetween);
-
-const date = dayjs('2024-03-15');
-const start = dayjs('2024-03-01');
-const end = dayjs('2024-03-31');
-
-date.isBetween(start, end);                   // true
-date.isBetween(start, end, 'day');             // true
-date.isBetween(start, end, 'day', '[]');       // true (inclusive)
-date.isBetween(start, end, 'day', '()');       // true (exclusive, default)
-date.isBetween(start, end, 'day', '[)');       // true (start inclusive, end exclusive)
-date.isBetween(start, end, 'day', '(]');       // true (start exclusive, end inclusive)
+const threeMonthsAgo = dayjs().subtract(3, 'month').startOf('day');
+return !dayjs(this.effectiveAt).isBefore(threeMonthsAgo);
 ```
 
-**A3 pattern — check if date is in pay period:**
-```ts
-function isInPayPeriod(date: dayjs.Dayjs, periodStart: dayjs.Dayjs, periodEnd: dayjs.Dayjs): boolean {
-  return date.isBetween(periodStart, periodEnd, 'day', '[]');
-}
-```
+### isSameOrBefore (plugin)
 
-### isSameOrBefore / isSameOrAfter
-
-Requires `isSameOrBefore` and `isSameOrAfter` plugins:
+Extended in `app/components/charts/enrollment-today.gts`:
 
 ```ts
 import isSameOrBefore from 'dayjs/plugin/isSameOrBefore';
-import isSameOrAfter from 'dayjs/plugin/isSameOrAfter';
 dayjs.extend(isSameOrBefore);
-dayjs.extend(isSameOrAfter);
 
-const d = dayjs('2024-03-15');
-d.isSameOrBefore('2024-03-15');  // true
-d.isSameOrAfter('2024-03-15');   // true
-d.isSameOrBefore('2024-03-14');  // false
+d.isSameOrBefore(other, 'hour');
 ```
 
-### Diff
+`isSameOrAfter` and `isBetween` are separate plugins that A3 doesn't extend. Either extend
+them in your file or write `!a.isBefore(b)` / `!a.isAfter(b)` as the existing code does.
+
+### diff
 
 ```ts
-const a = dayjs('2024-03-15');
-const b = dayjs('2024-03-20');
-
-b.diff(a);                // 432000000 (milliseconds)
-b.diff(a, 'day');         // 5
-b.diff(a, 'week');        // 0 (truncated)
-b.diff(a, 'day', true);  // 5 (with floating point)
-b.diff(a, 'month');       // 0
-b.diff(a, 'hour');        // 120
+b.diff(a); // milliseconds
+b.diff(a, 'day'); // 5 (truncated)
+b.diff(a, 'day', true); // float
+dayjs().diff(updatedAt, 'hour'); // app/components/user-icon.gts
 ```
 
-**A3 pattern — calculate employment duration:**
+### Comparing date-only fields
+
+Compare UTC calendar days, not local instants (see
+`07-utc-and-timezone-handling.md`):
+
 ```ts
-function getEmploymentDuration(hireDate: Date): string {
-  const years = dayjs().diff(dayjs(hireDate), 'year');
-  const months = dayjs().diff(dayjs(hireDate), 'month') % 12;
-
-  if (years === 0) return `${months} month${months !== 1 ? 's' : ''}`;
-  if (months === 0) return `${years} year${years !== 1 ? 's' : ''}`;
-  return `${years} year${years !== 1 ? 's' : ''}, ${months} month${months !== 1 ? 's' : ''}`;
-}
+const toDay = (date: Date) => dayjs(date).utc().format('YYYY-MM-DD');
 ```
 
----
+(`app/components/affiliation-picker.gts`. Equal strings mean the same day, and
+`YYYY-MM-DD` strings also sort and compare correctly as strings.)

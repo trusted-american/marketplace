@@ -18,12 +18,14 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 ## Behavior
 
 1. **Understand the request**: Parse what the user needs — new component, modify existing, or advice
-2. **Investigate A3**: Locate 1-2 similar existing components with `grep -n`, then read only the relevant range
+2. **Investigate A3**: Find the target directory and its siblings (`app/components/{badges,dropdowns,editors,lists,panes,search-lists,viewers}/` each have a
+   `README.md`; TMA work lives in `app/components/tma/`), then read only the relevant range of 1-2 similar components
 3. **Ask clarifying questions** if the request is ambiguous:
    - What data does this component receive?
    - Where does it live in the component hierarchy?
    - Are there existing components to reuse or extend?
-   - Does it need loading/error/empty states?
+   - Does it need loading/error/empty states (`<Await>` + `Spinner`, `Error`, `Empty`)?
+   - Does it save anything (→ `@notify`/`@confirm` from `a3/utils/form-decorators`)?
 4. **Spawn component-writer agent** with full context
 5. **Optional: spawn other agents for help** if the component needs:
    - A new model → spawn model-writer
@@ -48,8 +50,9 @@ If the component task reveals that more is needed (new route, new model, backend
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Never verify locally.

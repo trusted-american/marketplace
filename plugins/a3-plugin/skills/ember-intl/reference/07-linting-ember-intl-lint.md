@@ -1,54 +1,79 @@
-## 6. Linting (`@ember-intl/lint`)
+## Linting (`@ember-intl/lint` 0.2)
 
-### 6.1 What It Checks
+### How it runs
 
-The intl linter validates the consistency between your translation files and your code:
-
-- **Missing translations**: Keys used in templates/JS (`{{t "some.key"}}` or `this.intl.t('some.key')`) that do not exist in translation files
-- **Unused translations**: Keys defined in translation files that are never referenced in any template or JS file
-- **Inconsistent keys across locales**: Keys that exist in one locale file but not another
-- **ICU syntax errors**: Malformed ICU MessageFormat patterns (unclosed braces, invalid plural categories, etc.)
-
-### 6.2 A3's Lint Script
-
-A3 includes a lint script in `package.json`:
-
-```bash
-# Run intl linting
-npm run lint:intl
-
-# Or using the tool directly
-npx ember-intl-lint
+```jsonc
+// package.json
+"lint": "concurrently \"pnpm:lint:*(!fix)\" …",
+"lint:intl": "ember-intl-lint",
+"lint:intl:fix": "ember-intl-lint --fix",
 ```
 
-### 6.3 Common Lint Commands
+`pnpm lint` runs every `lint:*` script, including `lint:intl`. CI runs `pnpm lint` in the `lint` job of
+`.github/workflows/ci.yml`, but only when the PR is not a draft. Per plugin policy, you don't run
+it locally; CI verifies. Write keys so it passes.
 
-```bash
-# Check for missing and unused translations
-npx ember-intl-lint
+The CLI takes only `--fix` and `--root`. There are no `--locale` or `--format` flags. In 0.2.2
+`--fix` is a no-op (the source has `// TODO: Fix project`), so it never edits YAML for you.
 
-# Auto-fix: remove unused translations from YAML files
-npx ember-intl-lint --fix
+### Rules (all on by default)
 
-# Check a specific locale
-npx ember-intl-lint --locale en-us
+| Rule | Fails when |
+|---|---|
+| `no-missing-keys` | a key used in `app/**/*.{gjs,gts,hbs,js,ts}` doesn't exist in `translations/` |
+| `no-unused-keys` | a key in `translations/` is never used |
+| `no-inconsistent-messages` | a key is missing from one of the app's locales, or its ICU arguments differ between locales (with only `en-us`, this rarely fires) |
 
-# Output format options
-npx ember-intl-lint --format json
-npx ember-intl-lint --format stylish
+### What counts as "used"
+
+The linter parses `app/` and records the **first argument** of:
+
+- `{{t "…"}}` / `(t "…")` in templates, when `t` is imported from `ember-intl`
+- `t('…')` and `tKey('…')` calls in JS/TS where `t`/`tKey` are imported from `ember-intl`
+- `this.intl.t('…')` / `intl.t('…')` when an `intl` service is injected
+
+It accepts a string literal, a template literal **without** expressions, or either branch of a
+ternary. It can't see:
+
+- `` this.intl.t(`models.ticket.attrs.category.opts.${category}`) ``
+- `{{t (concat "models.ticket.attrs.category.opts." category)}}`
+- keys passed around as plain strings and translated elsewhere, e.g. `@labelKey="…"` args
+
+### Fixing "unused" for dynamic keys
+
+Prefer making the keys literal. Wrap each one in `tKey()` inside a lookup map and translate the map
+value. A3's `app/components/admin/remediation-duplicate-contact-group.gts` does this:
+
+```ts
+/** Literal keys, so `no-unused-keys` can see them. */
+const REASON_LABELS: Record<DuplicateContactReason, string> = {
+  phone: tKey('routes.admin.remediation.duplicateContacts.reason.phone'),
+  email: tKey('routes.admin.remediation.duplicateContacts.reason.email'),
+  // …
+};
+// template: {{t (get REASON_LABELS reason)}}
 ```
 
-### 6.4 Handling Dynamic Keys
+When that isn't practical, list the exact keys under `ignores` in `ember-intl.config.mjs`, with a
+comment saying where they're used. A3's file already holds a list like this:
 
-The linter cannot detect dynamic keys (keys constructed at runtime). You may need to mark them as used:
-
-```typescript
-// The linter will NOT detect this usage:
-this.intl.t(`enrollments.status.${status}`);
-
-// You may need an ember-intl-lint ignore comment or a whitelist configuration
+```js
+// ember-intl.config.mjs
+export default {
+  buildOptions: {
+    wrapTranslationsWithNamespace: true,
+  },
+  lintRules: {
+    'no-unused-keys': {
+      ignores: [
+        // Looked up dynamically by `plan-benefits-truncated` / … (app/utils/plan-benefits.ts)
+        'components.plans.gold.additions',
+        // …
+      ],
+    },
+  },
+};
 ```
 
-For dynamic keys, add them to the lint configuration's whitelist or use inline ignore comments as documented by the linter.
-
----
+`buildOptions` may only contain `inputPath` and `wrapTranslationsWithNamespace`, because unknown options throw.
+Every rule accepts `{ ignores: string[] }`, and `false` disables a rule. Don't disable rules.

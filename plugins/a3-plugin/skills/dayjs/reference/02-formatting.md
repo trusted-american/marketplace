@@ -1,93 +1,54 @@
 ## Formatting
 
-### Format Tokens — Complete Reference
+In templates, use the DS `timestamp` helper (see SKILL.md and the `taia-design-system`
+skill). It already has A3's standard formats. Use `.format()` in TS for CSV/export
+values, chart labels, and keys.
+
+### Format tokens (core)
 
 | Token | Output | Description |
 |-------|--------|-------------|
-| `YY` | `24` | Two-digit year |
-| `YYYY` | `2024` | Four-digit year |
-| `M` | `1-12` | Month (no padding) |
-| `MM` | `01-12` | Month (zero-padded) |
-| `MMM` | `Jan-Dec` | Abbreviated month name |
-| `MMMM` | `January-December` | Full month name |
-| `D` | `1-31` | Day of month (no padding) |
-| `DD` | `01-31` | Day of month (zero-padded) |
-| `d` | `0-6` | Day of week (0=Sunday) |
-| `dd` | `Su-Sa` | Min day of week name |
-| `ddd` | `Sun-Sat` | Short day of week name |
-| `dddd` | `Sunday-Saturday` | Full day of week name |
-| `H` | `0-23` | 24-hour hour (no padding) |
-| `HH` | `00-23` | 24-hour hour (zero-padded) |
-| `h` | `1-12` | 12-hour hour (no padding) |
-| `hh` | `01-12` | 12-hour hour (zero-padded) |
-| `m` | `0-59` | Minute (no padding) |
-| `mm` | `00-59` | Minute (zero-padded) |
-| `s` | `0-59` | Second (no padding) |
-| `ss` | `00-59` | Second (zero-padded) |
+| `YY` / `YYYY` | `24` / `2024` | Year |
+| `M` / `MM` | `1-12` / `01-12` | Month |
+| `MMM` / `MMMM` | `Jan` / `January` | Month name |
+| `D` / `DD` | `1-31` / `01-31` | Day of month |
+| `d` | `0-6` | Day of week (0 = Sunday) |
+| `dd` / `ddd` / `dddd` | `Su` / `Sun` / `Sunday` | Day-of-week name |
+| `H` / `HH` | `0-23` / `00-23` | 24-hour |
+| `h` / `hh` | `1-12` / `01-12` | 12-hour |
+| `m` / `mm` | `0-59` / `00-59` | Minute |
+| `s` / `ss` | `0-59` / `00-59` | Second |
 | `SSS` | `000-999` | Millisecond |
-| `Z` | `+05:30` | UTC offset |
-| `ZZ` | `+0530` | UTC offset (compact) |
-| `A` | `AM/PM` | Upper meridiem |
-| `a` | `am/pm` | Lower meridiem |
-| `X` | `1710489600` | Unix timestamp (seconds) |
-| `x` | `1710489600000` | Unix timestamp (ms) |
+| `Z` / `ZZ` | `+05:30` / `+0530` | UTC offset |
+| `A` / `a` | `AM` / `am` | Meridiem |
+| `[text]` | `text` | Escaped literal, e.g. `[Today at] h:mm A` |
 
-### Common A3 Format Patterns
+Tokens such as `Q`, `Do`, `X`, `x` need `advancedFormat`, which A3 doesn't extend.
 
-```ts
-import dayjs from 'dayjs';
+### Format strings A3 uses
 
-const d = dayjs('2024-03-15T10:30:00Z');
+| String | Where |
+|---|---|
+| `MMM D, YYYY` | DS `timestamp` `format="date"` |
+| `h:mm A` | DS `timestamp` `format="time"`; `app/components/charts/enrollment-today.gts` |
+| `MM/DD/YYYY` | DS `timestamp` `format="numberDate"`; backend `functions/src/utils/timestamp.ts` |
+| `MMM D, YYYY [at] h:mm A` | DS `timestamp` default / `format="full"` |
+| `YYYY-MM-DD` | Day keys for comparison, e.g. `app/components/affiliation-picker.gts` |
 
-// Date display formats used in A3
-d.format('MMM D, YYYY');         // "Mar 15, 2024" — most common in A3
-d.format('MMMM D, YYYY');       // "March 15, 2024" — detail views
-d.format('MM/DD/YYYY');          // "03/15/2024" — form inputs, exports
-d.format('YYYY-MM-DD');          // "2024-03-15" — API, sorting, storage
-d.format('M/D/YY');              // "3/15/24" — compact tables
-
-// Date + time formats
-d.format('MMM D, YYYY h:mm A'); // "Mar 15, 2024 10:30 AM" — timestamps
-d.format('MM/DD/YYYY HH:mm');   // "03/15/2024 10:30" — 24h format
-d.format('h:mm A');              // "10:30 AM" — time only
-
-// ISO format
-d.toISOString();                 // "2024-03-15T10:30:00.000Z"
-d.format();                      // "2024-03-15T10:30:00+00:00" (ISO 8601)
-```
-
-### A3 Date Display Utilities
-
-A common A3 pattern is a utility function for consistent date formatting:
+Backend formatting goes through `functions/src/utils/timestamp.ts`:
 
 ```ts
-// app/utils/format-date.ts
-import dayjs from 'dayjs';
-
-export type DateFormat = 'short' | 'long' | 'datetime' | 'time' | 'iso' | 'input';
-
-export function formatDate(
-  value: Date | { toDate(): Date } | string | null | undefined,
-  format: DateFormat = 'short'
+export default function timestamp(
+  date: Date,
+  options?: { utc?: boolean },
 ): string {
-  if (!value) return '';
-
-  const date = typeof value === 'object' && 'toDate' in value
-    ? dayjs(value.toDate())
-    : dayjs(value);
-
-  if (!date.isValid()) return '';
-
-  switch (format) {
-    case 'short':    return date.format('MMM D, YYYY');
-    case 'long':     return date.format('MMMM D, YYYY');
-    case 'datetime': return date.format('MMM D, YYYY h:mm A');
-    case 'time':     return date.format('h:mm A');
-    case 'iso':      return date.format('YYYY-MM-DD');
-    case 'input':    return date.format('YYYY-MM-DD');
-    default:         return date.format('MMM D, YYYY');
+  let d = dayjs(date);
+  if (options?.utc) {
+    d = d.utc(false);
   }
+  return d.format('MM/DD/YYYY');
 }
 ```
 
----
+For locale-aware output in the UI, `this.intl.formatDate(value, { … })` from ember-intl is
+also used (see the `ember-intl` skill).

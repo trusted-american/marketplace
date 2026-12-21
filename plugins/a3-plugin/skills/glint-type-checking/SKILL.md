@@ -1,184 +1,143 @@
 ---
 name: glint-type-checking
-description: Glint template type-checking reference — @glint/template, @glint/ember-tsc, @glint/tsserver-plugin for type-safe GTS templates in A3
-version: 0.1.0
+description: Glint template type-checking in A3 — @glint/ember-tsc (pnpm lint:types), strict-mode GTS signatures, TOC typing, helper/modifier signatures, WithBoundArgs, A3's types/ augmentations (global ModelFrom, glint.d.ts, addon shims), and common errors
+version: 0.2.0
 ---
 
-# Glint Template Type-Checking Reference
+# Glint Template Type-Checking in A3
 
-## Overview
+## Packages
 
-Glint provides TypeScript-powered type checking for Ember's GTS templates. A3 uses three Glint packages:
-- `@glint/template` v1.7.2 — Template type primitives
-- `@glint/ember-tsc` v1.0.7 — CLI type checker (`ember-tsc --noEmit`)
-- `@glint/tsserver-plugin` v2.0.8 — IDE integration (autocomplete, errors in templates)
+- `@glint/ember-tsc` 1.0.7 — CLI; `pnpm lint:types` runs `ember-tsc --noEmit`
+- `@glint/template` 1.7.2 — template types (`WithBoundArgs`, `AttrValue`, `ComponentLike`, …)
+- `@glint/tsserver-plugin` 2.x — editor support; A3 recommends the `typed-ember.glint2-vscode`
+  extension in `.vscode/extensions.json` (there is no `plugins` entry in `tsconfig.json`)
 
-## What Glint Does
+A3 is strict-mode only (`.gts`). Every component, helper, and modifier is imported, so its
+type comes from the import — there is **no loose-mode registry** to augment and
+`@glint/environment-ember-loose` is not installed.
 
-Without Glint, TypeScript only checks `.ts` files — templates are invisible to the type system. Glint extends TypeScript to understand GTS template syntax:
+**Agents do not run `ember-tsc`.** CI's Lint job runs it via `pnpm lint`; locally it runs
+only as part of the plugin's opt-in `lint_command`.
 
-- Validates component args match the `Signature` interface
-- Catches typos in `@argName` references
-- Enforces helper/modifier type signatures
-- Provides autocomplete for args, yields, and component invocations
-- Reports errors inline in VS Code via the tsserver plugin
+## Component Signatures
 
-## Component Signatures (The Foundation)
-
-Every typed component defines a `Signature` interface that Glint enforces:
-
-```typescript
-interface MyComponentSignature {
-  // Args: what the caller passes as @argName
+```ts
+export interface ListsFooSignature {
   Args: {
-    name: string;           // Required — Glint errors if caller omits this
-    count?: number;         // Optional — ? means caller can omit
-    onSave: () => void;     // Function arg — Glint checks the type
+    model: FooModel[];                 // required: omitting @model is an error
+    isAdmin?: boolean;                 // optional: type is boolean | undefined
+    onView: (foo: FooModel) => void;
   };
-
-  // Blocks: what {{yield}} passes to the caller
   Blocks: {
-    default: [item: MyModel, index: number];  // Positional params yielded
-    header: [];                                // Named block, no params
-    empty: [];                                 // Named block for empty state
+    default: [foo: FooModel];          // {{yield foo}} must match
   };
-
-  // Element: the root element type for ...attributes
-  Element: HTMLDivElement;  // Glint checks that HTML attrs match this element
-}
-```
-
-### Signature Enforcement Examples
-
-```gts
-// Component definition
-export default class UserCard extends Component<UserCardSignature> {
-  <template>
-    <div ...attributes>        {{! Glint knows this is HTMLDivElement }}
-      {{@name}}                {{! Glint knows this is string }}
-      {{@count}}               {{! Glint knows this is number | undefined }}
-      {{yield @someData 0}}    {{! Glint checks yield matches Blocks.default }}
-    </div>
-  </template>
+  Element: HTMLDivElement;             // the element that has ...attributes
 }
 
-// Usage — Glint catches errors at compile time:
-<UserCard @name="John" />                  {{! OK — count is optional }}
-<UserCard @name={{42}} />                  {{! ERROR: number not assignable to string }}
-<UserCard />                               {{! ERROR: missing required arg @name }}
-<UserCard @name="John" @typo="x" />        {{! ERROR: @typo not in Args }}
+export default class ListsFoo extends Component<ListsFooSignature> { … }
 ```
 
-## Template-Only Components
-
-Template-only components (no class) use module-level type annotations:
+Template-only components:
 
 ```gts
 import type { TOC } from '@ember/component/template-only';
 
-interface Signature {
-  Args: { label: string; color?: string };
-  Element: HTMLSpanElement;
-}
+const BadgesFoo: TOC<BadgesFooSignature> = <template>…</template>;   // components
+export default BadgesFoo;
 
-const Badge: TOC<Signature> = <template>
-  <span class="badge bg-{{@color}}" ...attributes>
-    {{@label}}
-  </span>
-</template>;
-
-export default Badge;
+<template>…</template> satisfies TOC<AdminFooSignature>;             // route templates
 ```
 
-## Typing Helpers
+Route templates type `@model` with the global `ModelFrom<Route>` (declared in
+`types/global.d.ts` as `Awaited<ReturnType<R['model']>>` — no import):
 
-```typescript
-import type { HelperLike } from '@glint/template';
-
-// For helpers imported in templates:
-type FormatDateHelper = HelperLike<{
-  Args: { Positional: [date: Date]; Named: { format?: string } };
-  Return: string;
-}>;
-```
-
-## Typing Modifiers
-
-```typescript
-import type { ModifierLike } from '@glint/template';
-
-type TooltipModifier = ModifierLike<{
+```gts
+interface AdminAgenciesIndexSignature {
   Args: {
-    Positional: [text: string];
-    Named: { placement?: 'top' | 'bottom' | 'left' | 'right' };
+    model: ModelFrom<AdminAgenciesIndexRoute>;
+    controller: AdminAgenciesIndexController;
   };
-  Element: HTMLElement;
-}>;
+}
 ```
 
-## Registry Augmentation
+Yielding a pre-bound component: `Step: WithBoundArgs<typeof Step, 'stepManager'>` and
+`(component Step stepManager=this)` — see `app/components/wizard.gts`.
 
-For addons that don't ship Glint types, augment the registry:
+## Helpers and Modifiers
 
-```typescript
-// types/glint.d.ts
-import type { HelperLike, ComponentLike } from '@glint/template';
+Plain functions are helpers; Glint infers their types:
 
-declare module '@glint/environment-ember-loose/registry' {
-  export default interface Registry {
-    // Register a helper
-    t: HelperLike<{ Args: { Positional: [key: string]; Named: Record<string, unknown> }; Return: string }>;
+```ts
+// app/helpers/text-highlight.ts — positional value + named args as a trailing object
+export default function textHighlight(
+  value: string | number | null | undefined,
+  { query }: { query: string | undefined },
+): TrustedHTML | string | null { … }
+```
 
-    // Register a component
-    FaIcon: ComponentLike<{ Args: { icon: string; prefix?: string }; Element: SVGElement }>;
+Class helpers declare a signature (`app/helpers/plan-benefits-truncated.ts`):
 
-    // Register a modifier
-    on: ModifierLike<{ Args: { Positional: [event: string, handler: Function] }; Element: Element }>;
+```ts
+export default class PlanBenefitsTruncatedHelper extends Helper<{
+  Args: { Positional: [MembershipType | undefined]; Named: { class?: string } };
+  Return: TrustedHTML;
+}> { … }
+```
+
+Function modifiers (`app/modifiers/autofocus.ts`):
+
+```ts
+import { modifier } from 'ember-modifier';
+
+interface AutofocusSignature {
+  Element: HTMLInputElement | HTMLTextAreaElement;
+}
+
+export default modifier<AutofocusSignature>(function autofocus(element) {
+  element.focus();
+});
+```
+
+## A3's Type Augmentations (`types/`)
+
+| File | What |
+|------|------|
+| `types/global.d.ts` | global `ModelFrom<R>`; `@ember/owner` adapter registry; `flash-messages` service registry; WarpDrive query builder overload |
+| `types/glint.d.ts` | extra HTML attributes Glint doesn't know (e.g. `webkitdirectory` on inputs) via `declare global` |
+| `types/<package>/…` | shims for untyped addons (`ember-keyboard`, `ember-autoresize-modifier`, `ember-local-storage-decorator`, `firebase`, `warp-drive`), found through `paths: { "*": ["./types/*"] }` |
+
+Services and controllers register themselves at the bottom of their own file:
+
+```ts
+declare module '@ember/service' {
+  interface Registry {
+    'chart-theme': ChartThemeService;
   }
 }
 ```
 
-## CLI Usage
+`tsconfig.json` also sets `glint.additionalSpecialForms.globals` for `eq`, `notEq`, `and`,
+`or`; A3 templates still import those from `ember-truth-helpers`.
 
-```bash
-# Type-check all templates + TypeScript
-ember-tsc --noEmit
+## Escape Hatch
 
-# A3's lint:types script runs this:
-pnpm lint:types  # → ember-tsc --noEmit
-```
+`{{! @glint-expect-error }}` exists in a few dozen places for known addon typing gaps. Do
+not add new ones to silence your own errors — fix the signature or narrow the type. The
+`/orchestrate` CI loop must never weaken a check to get green.
 
-## IDE Integration
+## Common Errors
 
-The `@glint/tsserver-plugin` integrates with VS Code's TypeScript language service:
-
-1. Install the plugin (already in A3's devDependencies)
-2. In `tsconfig.json`, the plugin is configured:
-```json
-{
-  "compilerOptions": {
-    "plugins": [{ "name": "@glint/tsserver-plugin" }]
-  }
-}
-```
-3. VS Code shows:
-   - Red squiggles on invalid `@args` in templates
-   - Autocomplete for `@args`, `this.properties`, and component names
-   - Hover info showing types of template expressions
-   - Go-to-definition from template to component class
-
-## Common Glint Errors and Fixes
-
-| Error | Cause | Fix |
-|-------|-------|-----|
-| `Property '@foo' does not exist on Args` | Typo or missing arg in signature | Add to `Args` interface or fix the typo |
-| `Expected 1 argument, but got 0` | Required arg not passed | Pass the arg or make it optional with `?` |
-| `Type 'number' is not assignable to 'string'` | Wrong arg type | Fix the value or update the signature |
-| `Block ':default' yields 2 values but only 1 consumed` | yield/block arity mismatch | Update the Blocks signature or the yield |
-| `Element does not have attribute 'xyz'` | ...attributes on wrong element type | Fix the Element type in signature |
+| Error | Usual cause | Fix |
+|-------|-------------|-----|
+| `Property 'x' does not exist on type …Args` | arg missing from the Signature or misspelled | add it to `Args` or fix the caller |
+| `Expected N arguments` on a component | required arg not passed | pass it, or make it optional with `?` |
+| `… possibly 'undefined'` after indexing | `noUncheckedIndexedAccess` | narrow, default, or assert deliberately |
+| `… is a type and must be imported using a type-only import` | `verbatimModuleSyntax` | `import type X` / `import { type X }` |
+| block param count mismatch | `{{yield}}` args vs `Blocks` | align the two |
+| attribute not allowed on element | wrong `Element` type or no `...attributes` | fix `Element` / add `...attributes` |
 
 ## Further Investigation
 
-- **Glint Docs**: https://typed-ember.gitbook.io/glint/
-- **Glint GitHub**: https://github.com/typed-ember/glint
-- **RFC**: https://rfcs.emberjs.com/id/0800-glint/
+- Glint docs: https://typed-ember.gitbook.io/glint/
+- `build-system` for `tsconfig.json` details

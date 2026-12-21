@@ -1,273 +1,78 @@
 ## @ember/helper
 
-### `fn` — Partial Application Helper
+`import { array, concat, fn, get, hash } from '@ember/helper';`
 
-**Import:** `import { fn } from '@ember/helper';`
+### `fn` — partial application
 
-**What it does:** Creates a new function that partially applies arguments to an existing function.
-The returned function, when called, invokes the original with the pre-applied arguments followed
-by any additional arguments provided at call time.
+Pre-binds arguments; call-time arguments are appended after them.
 
-**Template signature:**
-```hbs
-{{fn myFunction arg1 arg2 ...}}
-```
-
-**When to use:**
-- Passing arguments to action handlers in templates
-- Creating callbacks with pre-bound arguments for child components
-- Binding loop iteration values to event handlers
-
-**When NOT to use:**
-- If no arguments need binding, pass the function reference directly
-- For complex logic, define a dedicated method on the component class instead
-
-**A3 patterns:**
-
-Binding a model ID to a row click handler:
 ```gts
-// app/components/employee-table.gts
-import { fn } from '@ember/helper';
+{{! excerpt from app/templates/admin/agencies/index.gts: clicking Edit sets controller.agency }}
+@onEdit={{fn (mut @controller.agency)}}
 
-<template>
-  {{#each @employees as |employee|}}
-    <tr {{on "click" (fn @onSelect employee.id)}}>
-      <td>{{employee.name}}</td>
-    </tr>
-  {{/each}}
-</template>
+{{! bind a loop value }}
+{{#each @clients as |client|}}
+  <Button @label={{client.name}} {{on "click" (fn this.select client)}} />
+{{/each}}
 ```
 
-Chaining with hash for complex event data:
+- `(fn (mut x))` returns a one-argument setter. It is how A3 wires DS inputs:
+  `<FormInput @value={{@model.name}} @onChange={{fn (mut @model.name)}} … />`
+  (`app/components/editors/brand.gts`). `fn` has no named args — `value="target.value"` is
+  invalid.
+- No arguments to bind → pass the reference: `{{on "click" this.save}}`.
+- Never invoke inside: `(fn (this.save))` calls `save` during render.
+
+### `hash` — object literal
+
 ```gts
-<template>
-  <Button {{on "click" (fn @onAction (hash type="approve" id=@model.id))}} />
-</template>
+{{! app/templates/admin/agencies/index.gts }}
+<EditorsExport
+  @schemas={{array (hash name=(t "default") columns=@controller.schemas.default)}}
+/>
+<Nav as |nav|>
+  <nav.item @query={{(hash)}} @label={{t "all"}} />
+</Nav>
 ```
 
-Passing index from each loop:
+Values stay reactive. No spread support. Yielding a hash of pre-bound components:
+`{{yield (hash steps=this.steps Step=(component Step stepManager=this))}}`
+(`app/components/wizard.gts`).
+
+### `array` — array literal
+
 ```gts
-<template>
-  {{#each @items as |item index|}}
-    <SortableItem @onReorder={{fn @onReorder index}} />
-  {{/each}}
-</template>
+@images={{array "/assets/services/logo-designs.png"}}
+@features={{(array)}}                                   {{! empty array }}
+{{#if (includes @model.lostReason (array "do-not-call" "deceased"))}}  {{! includes = local fn }}
 ```
 
-**Common mistakes:**
-- Calling the function instead of referencing it: `{{fn (this.doThing) arg}}` is WRONG.
-  Use `{{fn this.doThing arg}}`.
-- Wrapping in extra parens when unnecessary: `{{on "click" (fn (this.save))}}` — the inner
-  parens invoke `this.save` immediately. Write `{{on "click" (fn this.save)}}` or just
-  `{{on "click" this.save}}` if no args.
+A new array each render — fine for small literals; use a getter for anything computed.
 
----
+### `get` — dynamic key lookup
 
-### `hash` — Create POJO in Templates
-
-**Import:** `import { hash } from '@ember/helper';`
-
-**Template signature:**
-```hbs
-{{hash key1=value1 key2=value2 ...}}
-```
-
-**What it does:** Creates a plain JavaScript object from named key-value pairs directly in a
-template. The resulting object is reactive — if any value is a tracked property, changes will
-propagate.
-
-**When to use:**
-- Passing multiple related values as a single argument to a component
-- Creating option objects inline for contextual components
-- Grouping parameters for yield
-
-**A3 patterns:**
-
-Yielding grouped context from a provider component:
 ```gts
-<template>
-  {{yield (hash
-    isOpen=this.isOpen
-    toggle=this.toggle
-    close=this.close
-  )}}
-</template>
+@icon={{get modelIcons "agency"}}                        {{! a3/utils/model-icons }}
+{{t (get REASON_LABELS reason)}}                         {{! module-level lookup table }}
+@canNext={{if @controller.endBefore true (get @model.agencies.meta "hasMore")}}
 ```
 
-Passing config to a form field:
+Use plain paths (`@model.name`) when the key is static.
+
+### `concat` — string building
+
 ```gts
-<template>
-  <FormField @config={{hash
-    label="Employee Name"
-    required=true
-    maxLength=100
-    placeholder="Enter full name"
-  }} />
-</template>
+{{#if (can (concat "update " @modelName) @model)}}        {{! app/components/card/detail.gts }}
+{{tooltip (concat (t "models.license.attrs.status.opts.expired") " " @date)}}
 ```
 
-Combining with `fn` for rich event payloads:
-```gts
-<template>
-  <Button {{on "click" (fn @onAction (hash type="delete" id=@record.id))}} />
-</template>
-```
+No separator is added. Don't build user-visible sentences with `concat` — use an ICU message
+with arguments: `{{t "components.empty.title" model=(t "models.agency.plural")}}`.
 
-**Common mistakes:**
-- Attempting to use spread syntax — `hash` does not support `...obj` spreading.
-- Using `hash` to create objects in loops when a component class getter would be more performant.
+### DOM ids
 
----
-
-### `array` — Create Array in Templates
-
-**Import:** `import { array } from '@ember/helper';`
-
-**Template signature:**
-```hbs
-{{array item1 item2 item3 ...}}
-```
-
-**What it does:** Creates a JavaScript array from positional arguments in a template.
-
-**When to use:**
-- Passing a small list of static values to a component
-- Creating option sets inline for select dropdowns
-- Providing fallback values
-
-**A3 patterns:**
-
-Inline options for a dropdown:
-```gts
-<template>
-  <PowerSelect
-    @options={{array "Active" "Inactive" "Pending" "Archived"}}
-    @selected={{@status}}
-    @onChange={{@onStatusChange}}
-  as |option|>
-    {{option}}
-  </PowerSelect>
-</template>
-```
-
-Passing allowed roles:
-```gts
-<template>
-  <RoleGuard @allowedRoles={{array "admin" "manager" "hr"}} />
-</template>
-```
-
-**Common mistakes:**
-- Using `array` for large or dynamic lists — use a getter on the class instead.
-- Forgetting that `array` creates a new array instance on every render cycle.
-
----
-
-### `get` — Property Lookup Helper
-
-**Import:** `import { get } from '@ember/helper';`
-
-**Template signature:**
-```hbs
-{{get object "propertyName"}}
-{{get object dynamicKey}}
-```
-
-**What it does:** Accesses a property on an object using a string key. Essential for dynamic
-property access where the key is not known at template-authoring time.
-
-**When to use:**
-- Accessing properties with dynamic keys (e.g., column-based table rendering)
-- Looking up values from translation objects
-- Accessing deeply nested properties with dot-path strings
-
-**A3 patterns:**
-
-Dynamic column rendering in data tables:
-```gts
-<template>
-  {{#each @columns as |column|}}
-    <td>{{get @row column.key}}</td>
-  {{/each}}
-</template>
-```
-
-Accessing nested paths:
-```gts
-<template>
-  <span>{{get @employee "department.name"}}</span>
-</template>
-```
-
-Dynamic field display based on configuration:
-```gts
-<template>
-  {{#each @visibleFields as |field|}}
-    <div class="field">
-      <label>{{field.label}}</label>
-      <span>{{get @model field.path}}</span>
-    </div>
-  {{/each}}
-</template>
-```
-
-**Common mistakes:**
-- Using `get` when the property name is static: `{{get this.model "name"}}` should just be
-  `{{this.model.name}}`.
-- Forgetting that `get` does NOT work with array indices like `get myArray "0"` reliably
-  across all Ember versions.
-
----
-
-### `concat` — String Concatenation Helper
-
-**Import:** `import { concat } from '@ember/helper';`
-
-**Template signature:**
-```hbs
-{{concat str1 str2 str3 ...}}
-```
-
-**What it does:** Joins all positional arguments into a single string using simple concatenation
-(no separator).
-
-**When to use:**
-- Building CSS class strings dynamically
-- Constructing IDs or aria attributes
-- Combining static text with dynamic values
-
-**A3 patterns:**
-
-Building element IDs:
-```gts
-<template>
-  <div id={{concat "section-" @sectionId}}>
-    <input id={{concat "input-" @fieldName}} />
-  </div>
-</template>
-```
-
-Dynamic CSS classes:
-```gts
-<template>
-  <div class={{concat "badge badge-" @status}}>
-    {{@label}}
-  </div>
-</template>
-```
-
-Constructing route paths:
-```gts
-<template>
-  <LinkTo @route={{concat "admin." @subRoute}}>
-    {{@linkText}}
-  </LinkTo>
-</template>
-```
-
-**Common mistakes:**
-- Using `concat` for complex class logic — use a getter or a dedicated class helper instead.
-- Forgetting spaces: `{{concat "hello" "world"}}` yields `"helloworld"`, not `"hello world"`.
-  Use `{{concat "hello" " " "world"}}`.
-
----
+DS form inputs take a literal `@id` scoped by the form (`@id="name"` in
+`app/components/editors/brand.gts`). When an id must be unique per instance, use
+`guidFor(this)` from `@ember/object/internals` — the `Editor` base
+(`app/components/editors/-editor.gts`) exposes `id = guidFor(this)`. `@ember/helper` also
+exports `uniqueId`, but A3 doesn't use it.

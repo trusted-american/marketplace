@@ -1,63 +1,143 @@
 ---
 name: route-template
-description: Template for generating Ember route files and GTS route templates following A3 conventions
+description: Template for generating A3 route files and GTS route templates — store.request builders, destructured params, typed Route<Model>, ability guards, global ModelFrom, interface XSignature + satisfies TOC, pageTitle + breadcrumb, MainBody + Heading
 ---
 
-# Route + GTS Template
+# Route + GTS Route Template
 
-## Route File (app/routes/{{routePath}}.ts)
+Add the route to `app/router.ts` next to its siblings first. Route **names** are what files
+and `transitionTo` use (`authenticated.clients` is the `/a3/contacts` path).
 
-```typescript
+## Detail Route (`app/routes/{{routePath}}.ts`)
+
+```ts
 import Route from '@ember/routing/route';
 import { service } from '@ember/service';
-import type StoreService from 'a3/services/store';
+import { findRecord } from '@warp-drive/legacy/compat/builders';
+import type {{ModelName}}Model from 'a3/models/{{modelName}}';
+import type Store from 'a3/services/store';
 
-export default class {{RouteName}}Route extends Route {
-  @service declare store: StoreService;
+interface Model {
+  {{modelProp}}: {{ModelName}}Model;
+}
 
-  async model({{#if hasParams}}params: { {{paramTypes}} }{{/if}}) {
-    {{#if isList}}
-    return this.store.query('{{modelName}}', {
-      filter: { {{filters}} },
-      page: { limit: 25, offset: 0 },
-    });
-    {{else}}
-    return this.store.findRecord('{{modelName}}', params.id);
-    {{/if}}
+export default class {{RouteName}}Route extends Route<Model> {
+  @service declare store: Store;
+
+  async model({ {{paramName}} }: { {{paramName}}: string }) {
+    const { content: {{modelProp}} } = await this.store.request(
+      findRecord<{{ModelName}}Model>('{{modelName}}', {{paramName}}),
+    );
+    return { {{modelProp}} };
   }
 }
 ```
 
-## GTS Route Template (app/templates/{{routePath}}.gts)
+Copy: `app/routes/authenticated/clients/client.ts`, `app/routes/admin/agencies/agency.ts`.
+
+## List Route (non-paginated)
+
+```ts
+import Route from '@ember/routing/route';
+import { service } from '@ember/service';
+import type { LegacyQueryArray } from '@warp-drive/core/reactive';
+import { query as _query } from '@warp-drive/legacy/compat/builders';
+import type {{ModelName}}Model from 'a3/models/{{modelName}}';
+import type Store from 'a3/services/store';
+import { type Query, orderBy, query, where } from 'firebase/firestore';
+
+interface Model {
+  {{modelPropPlural}}: LegacyQueryArray<{{ModelName}}Model>;
+}
+
+export default class {{RouteName}}Route extends Route<Model> {
+  @service declare store: Store;
+
+  async model() {
+    const { content: {{modelPropPlural}} } = await this.store.request(
+      _query<{{ModelName}}Model>('{{modelName}}', {
+        filter: (ref: Query) =>
+          query(ref, where('isArchived', '==', false), orderBy('name')),
+      }),
+    );
+    return { {{modelPropPlural}} };
+  }
+}
+```
+
+Paginated lists extend `PaginatedRoute` instead and get a `PaginatedController` — see
+`templates/controller.md` and `app/routes/admin/agencies/index.ts`. A `where` + `orderBy` on
+different fields needs a composite index in `firestore.indexes.json`.
+
+## Section Guard (parent route, when an ability gates the section)
+
+```ts
+import Route from '@ember/routing/route';
+import { service } from '@ember/service';
+import type Abilities from 'ember-can/services/abilities';
+
+export default class {{RouteName}}Route extends Route {
+  @service declare abilities: Abilities;
+
+  beforeModel() {
+    if (this.abilities.cannot('read {{modelName}}')) {
+      throw new Error('ability-denied');
+    }
+  }
+}
+```
+
+The tree's `error.gts` renders `<AccessDenied />` for `ability-denied`. TMA pages extend
+`GatedTmaRoute` from `a3/routes/tma/-gated` and call `super.beforeModel()` if they override it.
+
+## GTS Route Template (`app/templates/{{routePath}}.gts`)
 
 ```gts
+import type { TOC } from '@ember/component/template-only';
+import { Heading, MainBody } from '@trusted-american/ember';
+import Viewers{{ModelName}} from 'a3/components/viewers/{{modelName}}';
 import type {{RouteName}}Route from 'a3/routes/{{routePath}}';
-import type { ModelFrom } from '@warp-drive/core';
-import { pageTitle } from 'ember-page-title';
+import { breadcrumb } from 'ember-breadcrumb-trail';
 import { t } from 'ember-intl';
-{{#each componentImports}}
-import {{ComponentName}} from 'a3/components/{{componentPath}}';
-{{/each}}
+import { pageTitle } from 'ember-page-title';
 
-export type Model = ModelFrom<{{RouteName}}Route>;
+interface {{RouteName}}Signature {
+  Args: {
+    model: ModelFrom<{{RouteName}}Route>;
+  };
+}
 
 <template>
-  {{pageTitle (t "{{translationKey}}.title")}}
+  {{pageTitle (t "routes.{{translationPath}}.title")}}
+  {{breadcrumb (t "routes.{{translationPath}}.title") route="{{routeName}}"}}
 
-  <div class="container-fluid py-3">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-      <h1 class="h3 mb-0">{{t "{{translationKey}}.title"}}</h1>
-      {{! Action buttons here }}
-    </div>
+  <MainBody>
+    <Heading @title={{t "routes.{{translationPath}}.title"}} />
 
-    {{! Main content - render components with @model }}
-  </div>
-</template>
+    <Viewers{{ModelName}} @model={{@model.{{modelProp}}}} />
+  </MainBody>
+</template> satisfies TOC<{{RouteName}}Signature>;
 ```
+
+- `ModelFrom` is **global** (`types/global.d.ts`) — do not import it.
+- Add `controller: {{RouteName}}Controller` to `Args` when a controller exists.
+- Detail pages title/breadcrumb with the record:
+  `{{breadcrumb @model.agency.name route="admin.agencies.agency" model=@model.agency.id}}`.
+- A parent route with only children uses a template that sets the section breadcrumb and
+  `{{outlet}}` (`app/templates/admin/agencies.gts`).
+- Page needs state or actions but no query params → make the template a **class component**
+  (`export default class {{RouteName}} extends Component<{{RouteName}}Signature>`) instead of
+  adding a controller — see `app/templates/authenticated/services/logo-designs.gts`.
+- Loading/error siblings: copy `app/templates/admin/agencies/loading.gts` and
+  `app/templates/admin/clients/client-error.gts`.
 
 ## Variables
 
-- `{{routePath}}` — File path (e.g., "authenticated/enrollments")
-- `{{RouteName}}` — PascalCase route name (e.g., "AuthenticatedEnrollments")
-- `{{modelName}}` — Ember Data model name (e.g., "enrollment")
-- `{{translationKey}}` — i18n namespace (e.g., "enrollments")
+- `{{routePath}}` — file path (`authenticated/clients/client`); `{{routeName}}` — dotted name
+  (`authenticated.clients.client`)
+- `{{RouteName}}` — path in PascalCase (`AuthenticatedClientsClient`)
+- `{{modelName}}` — model name (`client`); `{{ModelName}}` — class prefix (`Client`)
+- `{{modelProp}}` / `{{modelPropPlural}}` — keys in the returned model hash
+- `{{paramName}}` — the router's dynamic segment (`client_id`)
+- `{{translationPath}}` — camelCase path under `translations/routes/en-us.yml`
+  (`authenticated.services.logoDesigns`)

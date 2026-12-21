@@ -1,5 +1,5 @@
 ---
-description: Standalone ability & security specialist — create ember-can abilities and Firestore rules for A3
+description: Standalone ability & security specialist — ember-can abilities with the matching firestore.rules / storage.rules blocks, rules tests and ability tests for A3
 argument-hint: <ability-description-or-question>
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash, Agent
 ---
@@ -17,22 +17,41 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 ## Behavior
 
-1. **Understand the request**: New permissions, modify existing, or security advice
-2. **Read existing abilities**: Check `app/abilities/` for patterns
-3. **Read firestore.rules**: Understand current rule structure
-4. **Ask clarifying questions**:
-   - What model/collection needs permissions?
-   - Who can create/read/update/delete? (admin, authenticated, owner, specific role)
-   - Are there ownership-based permissions?
-   - Does this affect storage rules too? (file uploads)
-5. **Spawn ability-writer agent** with full context
-6. **CRITICAL**: Always write BOTH the ability file AND Firestore rules together
-7. **Self-review**: Cross-check every ability getter against every rule
-8. **Deliver**: Present ability file + rule changes to user
+1. **Understand the request**: new permissions, a change to existing ones, or security advice.
+2. **Read the bases**: `app/abilities/-ability.ts` and `app/abilities/base.ts`, plus one
+   sibling ability (`knowledge-hub-category.ts` for admin-managed, `license.ts` for
+   owner-scoped) and its `match /<camelPlural>/` block in `firestore.rules`.
+3. **Ask clarifying questions**:
+   - Which model or collection?
+   - Who may create, read, update and delete it? Use roles A3 has: admin, admin with a given
+     `canXxx` flag, owner (`user` field), agency or group associate, any enabled agent,
+     signed-out.
+   - Is there an existing `PermissionModel` flag to reuse, or does it need a new one? A new
+     flag touches `app/models/permission.ts`, `functions/src/models/permission.ts`,
+     `app/components/editors/permission.gts` and `app/components/panes/permission.gts`.
+   - Does the model upload files (`FileModel`)? If so, add a `storage.rules` block.
+4. **Spawn the ability-writer agent** with the answers, the sibling paths and
+   `templates/ability.md`.
+5. **Always ship the full set together**:
+   - the ability (`app/abilities/<model-name>.ts`)
+   - the `firestore.rules` block
+   - the `storage.rules` block (file models only)
+   - a rules test in `functions/src/tests/rules/`, imported in `functions/src/tests/index.ts`
+   - `tests/unit/abilities/<model-name>-test.ts`
+6. **Self-review**: cross-check every ability getter against its rule for each role. Check
+   that the allowlists cover every model attribute, that only real rules helpers are used
+   (there is no `isAuthenticated()` or `isSuper()`), and that agent list queries are
+   provable by the read rule.
+7. **Deliver**: present the ability, the rule changes and the tests.
 
 ## Security Warning
 
-**NEVER** write frontend abilities without corresponding Firestore rules. This creates security gaps where the API can be exploited even if the UI hides the action.
+The rules are the security boundary. An ability only hides UI. **Never** change an ability
+without the matching rules change: a rule looser than the ability is open to anyone calling
+Firestore directly, and a rule stricter than the ability breaks the UI.
+
+Removing a field or collection follows `docs/legacy/README.md`: keep the old key allowed for
+one release and add a legacy page.
 
 ## Context Discipline
 
@@ -46,8 +65,11 @@ STOP if this fails — user needs GitHub access to trusted-american/a3.
 
 - Lint is opt-in. Resolve in order: `--lint`/`--no-lint` → `lint:` in
   `.claude/a3-plugin.local.md` at the A3 repo root → default **off**.
-  When enabled, run `pnpm lint` once and report failures; otherwise skip it.
-- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc`,
+  When enabled, run the configured `lint_command` (default `pnpm lint`) once and report
+  failures; otherwise skip it.
+- NEVER run tests, builds, type-checks, or emulators locally — no `ember test`, `ember-tsc` (beyond the opt-in lint),
   `pnpm build`, `firebase emulators:*`, `tsc`.
-- Tests are written, not run. To verify them, push a branch, open a PR, and read CI
-  (`gh pr checks`, `gh run view`). Never verify locally.
+- Tests are written, not run. To verify them, push a branch, open a **ready-for-review** PR (A3's CI
+  skips draft PRs entirely), and read CI (`gh pr checks`, `gh run view`). Rules tests run in
+  the "Test (Functions)" job. Never verify locally.
+- Never deploy rules. They go live only through a human-published release.

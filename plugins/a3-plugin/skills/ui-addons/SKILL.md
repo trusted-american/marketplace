@@ -1,161 +1,67 @@
 ---
 name: ui-addons
-description: UI component addon reference — PDF generation (pdf-lib, pdfjs-dist), CSV/Excel export (papaparse, excellentexport, exceljs), signature capture (signature_pad), and document preview (docx-preview)
-version: 0.1.0
+description: Index of A3's document and data-processing libraries — pdf-lib/pdfjs-dist (pdf service), papaparse/SheetJS/ExcellentExport (csv and xlsx services), fflate zips, signature_pad, and docx-preview Word rendering in the file inspector — with the A3 file that wraps each one
+version: 0.2.0
 ---
 
-# UI & Data Processing Addons Reference
+# Document and Data Libraries in A3
 
-## PDF Generation & Viewing
+Each library is wrapped in one A3 service, util, or component. Call the wrapper; don't import
+the library somewhere new. `exceljs` is not installed.
 
-### pdf-lib (Creating/Modifying PDFs)
-```typescript
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+| Library (installed) | A3 wrapper | Skill |
+|---|---|---|
+| `pdf-lib` 1.17, `pdfjs-dist` 5 | `app/services/pdf.ts` (`pdf`): `extractText`, `countPages` (pdfjs, worker via Vite `?worker`); `createDoc`, `downloadDocs`, `mergeDocs`, `addTextToDoc`, `addImageToDoc`, `exportDoc` (pdf-lib, returns a base64 data URI) | `pdf-tools` |
+| `papaparse` 5, `xlsx` (SheetJS 0.18.5) | `app/services/csv.ts` (`csv`): `parse(file)` for CSV or XLSX, `trim(rows)` | `csv-excel-export` |
+| `excellentexport` 3, `xlsx` | `app/services/xlsx.ts` (`xlsx`): `export(rows, opts)`, `exportBook(sheets, opts)` | `csv-excel-export` |
+| `export-to-csv`, `node-xlsx` (functions) | `functions/src/utils/export.ts`, the server-side exports pipeline | `csv-excel-export` |
+| `fflate` | `app/utils/zip-files.ts`: `zipFiles(entries)` → `Blob`, plus the `downloadBlob` re-export | `csv-excel-export` |
+| `signature_pad` 5 | `app/components/editors/signature.gts`: draws a signature and stores `toDataURL()` on the model's `url` attr | `signature-pad` |
+| `docx-preview` | `app/components/file-inspector.gts`: `renderWordDoc` modifier | below |
 
-// Create new PDF
-const doc = await PDFDocument.create();
-const page = doc.addPage([612, 792]); // Letter size
-const font = await doc.embedFont(StandardFonts.Helvetica);
-page.drawText('Hello World', { x: 50, y: 700, size: 24, font });
-const bytes = await doc.save();
+## docx-preview
 
-// Modify existing PDF
-const existingPdf = await PDFDocument.load(existingBytes);
-const pages = existingPdf.getPages();
-pages[0].drawText('Added text', { x: 50, y: 50 });
+`FileInspector` renders `.docx` files inline with a function-based modifier from
+`ember-modifier`. The pattern is in `app/components/file-inspector.gts`:
 
-// Fill PDF forms
-const form = doc.getForm();
-form.getTextField('name').setText('John Doe');
-form.getCheckBox('agree').check();
-```
+```ts
+import * as docxPreview from 'docx-preview';
+import { modifier } from 'ember-modifier';
 
-**Docs**: https://pdf-lib.js.org/
+const renderWordDoc = modifier<{
+  Args: { Positional: [string | Blob] };
+  Element: HTMLDivElement;
+}>((element, [source]) => {
+  const controller = new AbortController();
 
-### pdfjs-dist (Viewing PDFs)
-```typescript
-import * as pdfjsLib from 'pdfjs-dist';
+  void (async () => {
+    try {
+      const data = source instanceof Blob ? source : await (await fetch(source)).blob();
+      if (controller.signal.aborted) {
+        return;
+      }
+      element.replaceChildren(); // renderAsync appends
+      await docxPreview.renderAsync(data, element, undefined, {
+        className: 'tw:max-w-full',
+        inWrapper: true,
+      });
+    } catch {
+      // read failures surface via FileInspector.hasError; parse failures leave it empty
+    }
+  })();
 
-const pdf = await pdfjsLib.getDocument(url).promise;
-const page = await pdf.getPage(1);
-const viewport = page.getViewport({ scale: 1.5 });
-const canvas = document.createElement('canvas');
-const context = canvas.getContext('2d');
-canvas.height = viewport.height;
-canvas.width = viewport.width;
-await page.render({ canvasContext: context, viewport }).promise;
-```
-
-**Docs**: https://mozilla.github.io/pdf.js/
-
-## CSV & Excel
-
-### PapaParse (CSV Parsing/Generation)
-```typescript
-import Papa from 'papaparse';
-
-// Parse CSV
-const result = Papa.parse(csvString, {
-  header: true,
-  dynamicTyping: true,
-  skipEmptyLines: true,
-});
-const data = result.data;
-const errors = result.errors;
-
-// Generate CSV
-const csv = Papa.unparse([
-  { name: 'John', email: 'john@test.com' },
-  { name: 'Jane', email: 'jane@test.com' },
-]);
-```
-
-**Docs**: https://www.papaparse.com/docs
-
-### ExcellentExport (Frontend Excel Export)
-```typescript
-import ExcellentExport from 'excellentexport';
-
-ExcellentExport.convert(
-  { anchor: downloadLink, filename: 'export', format: 'xlsx' },
-  [{ name: 'Sheet1', from: { table: tableElement } }]
-);
-```
-
-### ExcelJS (Backend Excel Generation)
-```typescript
-import ExcelJS from 'exceljs';
-
-const workbook = new ExcelJS.Workbook();
-const sheet = workbook.addWorksheet('Enrollments');
-sheet.columns = [
-  { header: 'Name', key: 'name', width: 30 },
-  { header: 'Status', key: 'status', width: 15 },
-  { header: 'Date', key: 'date', width: 20 },
-];
-sheet.addRow({ name: 'John Doe', status: 'Active', date: new Date() });
-const buffer = await workbook.xlsx.writeBuffer();
-```
-
-## Signature Capture
-
-### signature_pad (v5)
-```typescript
-import SignaturePad from 'signature_pad';
-
-const canvas = document.getElementById('signature-canvas') as HTMLCanvasElement;
-const signaturePad = new SignaturePad(canvas, {
-  backgroundColor: 'rgb(255, 255, 255)',
-  penColor: 'rgb(0, 0, 0)',
-});
-
-// Check if empty
-signaturePad.isEmpty();
-
-// Get data
-const dataUrl = signaturePad.toDataURL(); // PNG base64
-const svgData = signaturePad.toSVG();
-
-// Clear
-signaturePad.clear();
-```
-
-**Docs**: https://github.com/szimek/signature_pad
-
-## Document Preview
-
-### docx-preview
-```typescript
-import { renderAsync } from 'docx-preview';
-
-const container = document.getElementById('docx-container');
-await renderAsync(arrayBuffer, container, null, {
-  className: 'docx-preview',
-  inWrapper: true,
+  return () => controller.abort();
 });
 ```
 
-## Random Colors
+- Pass the `Blob` when you have it. Re-fetching a revoked `blob:` URL throws an unhandled
+  `Failed to fetch`, which fails QUnit.
+- To preview a file anywhere else, render `FileInspector` instead of calling `docx-preview`
+  again.
 
-### randomcolor
-```typescript
-import randomColor from 'randomcolor';
+## Downloads
 
-const color = randomColor({ luminosity: 'bright', format: 'hex' });
-const colors = randomColor({ count: 10, hue: 'blue' });
-```
-
-## Date Handling
-
-### Day.js
-```typescript
-import dayjs from 'dayjs';
-
-dayjs().format('YYYY-MM-DD');
-dayjs('2024-01-15').format('MMM D, YYYY'); // "Jan 15, 2024"
-dayjs().subtract(7, 'days').toDate();
-dayjs(dateA).isBefore(dateB);
-dayjs(dateA).diff(dateB, 'days');
-```
-
-**Docs**: https://day.js.org/
+- `app/utils/download.ts`: `download(dataUri, name)` clicks a temporary anchor. Use it for
+  `pdf.exportDoc()` output.
+- `downloadBlob(blob, name)` (from `a3/utils/storage-file`, re-exported by
+  `a3/utils/zip-files`) is for `Blob`s.

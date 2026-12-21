@@ -1,118 +1,49 @@
 ## @ember/routing
 
-### `LinkTo` — Route Link Component
+### `LinkTo`
 
-**Import:** `import { LinkTo } from '@ember/routing';`
+`import { LinkTo } from '@ember/routing';`
 
-**Template signature:**
-```hbs
-<LinkTo @route="routeName" @model={{model}}>Link Text</LinkTo>
-<LinkTo @route="routeName" @models={{array model1 model2}}>Link Text</LinkTo>
-<LinkTo @route="routeName" @query={{hash key=value}}>Link Text</LinkTo>
-```
+| Arg | Use |
+|-----|-----|
+| `@route` | route **name** (`authenticated.clients.client`, not the `/a3/contacts` path) |
+| `@model` / `@models` | one dynamic segment (A3 passes the **id**: `@model={{record.id}}`) / several |
+| `@query` | query params (`@query={{hash isReferredBy=true}}`) |
+| `@current-when`, `@disabled`, `@activeClass` | active-state tweaks |
 
-**Key arguments:**
-
-| Argument | Type | Description |
-|----------|------|-------------|
-| `@route` | `string` | Dot-separated route name |
-| `@model` | `any` | Single dynamic segment value |
-| `@models` | `any[]` | Multiple dynamic segment values |
-| `@query` | `object` | Query parameters |
-| `@disabled` | `boolean` | Disables the link |
-| `@current-when` | `string` | Override active state matching |
-| `@activeClass` | `string` | CSS class when active (default: `"active"`) |
-
-**A3 patterns:**
-
-Simple route link:
 ```gts
-<template>
-  <LinkTo @route="employees.index">All Employees</LinkTo>
-</template>
+{{! app/components/carrier-tree.gts }}
+<LinkTo @route="admin.carriers.carrier" @model={{model.id}}>
 ```
 
-Link with dynamic segment:
-```gts
-<template>
-  <LinkTo @route="employees.employee" @model={{@employee.id}}>
-    {{@employee.name}}
-  </LinkTo>
-</template>
-```
+For styled links use the DS: `<Link>` or `<Button @label={{…}} @route="…" @model={{…}} />`
+(both accept `@route`, `@model`, `@query`, `@href`). Route names to remember:
+`authenticated.clients` (`/a3/contacts`), `authenticated.users` (`/a3/agents`),
+`admin.inquiries` (`/admin/commissions-inquiries`), `tma.purls` (`/tma/forms`),
+`tma-admin.*` (`/tma/admin/*`).
 
-Nested route with multiple segments:
-```gts
-<template>
-  <LinkTo @route="admin.companies.company.employees" @models={{array @companyId @departmentId}}>
-    View Employees
-  </LinkTo>
-</template>
-```
+### `RouterService`
 
-Link with query params:
-```gts
-<template>
-  <LinkTo @route="employees.index" @query={{hash status="active" page=1}}>
-    Active Employees
-  </LinkTo>
-</template>
-```
+`import type RouterService from '@ember/routing/router-service';` then
+`@service declare router: RouterService;`
 
-### `RouterService` — Programmatic Navigation
-
-**Import (type):** `import type RouterService from '@ember/routing/router-service';`
-
-**Key methods:**
-
-| Method | Signature | Description |
-|--------|-----------|-------------|
-| `transitionTo` | `(routeName, ...models, options?)` | Navigate to route |
-| `replaceWith` | `(routeName, ...models, options?)` | Navigate without history entry |
-| `isActive` | `(routeName, ...models, options?)` | Check if route is active |
-| `urlFor` | `(routeName, ...models, options?)` | Generate URL string |
-| `currentRouteName` | `string` (property) | Current route dot-path |
-| `currentURL` | `string` (property) | Current URL string |
-| `on` | `(eventName, callback)` | Listen to route events |
-
-**A3 navigation patterns:**
-
-Transition after save:
 ```ts
-@service declare router: RouterService;
+// app/controllers/admin/agencies/index.ts
+view = (agency: AgencyModel) => {
+  this.router.transitionTo('admin.agencies.agency', agency.id!);
+};
 
-@action
-async saveEmployee() {
-  await this.args.model.save();
-  this.router.transitionTo('employees.employee', this.args.model.id);
-}
+search = (query?: string) => {
+  if (!query) {
+    return;
+  }
+  this.router.transitionTo('admin.search', {
+    queryParams: { _type: ['agency'], query, page: 0 },
+  });
+};
 ```
 
-Transition with query params:
-```ts
-this.router.transitionTo('employees.index', { queryParams: { status: 'active' } });
-```
-
-Conditional navigation:
-```ts
-if (this.router.isActive('admin')) {
-  this.router.transitionTo('admin.dashboard');
-} else {
-  this.router.transitionTo('dashboard');
-}
-```
-
-Route change listener:
-```ts
-constructor(owner: unknown, args: Args) {
-  super(owner, args);
-  this.router.on('routeDidChange', this.handleRouteChange);
-}
-
-willDestroy() {
-  super.willDestroy();
-  this.router.off('routeDidChange', this.handleRouteChange);
-}
-```
-
----
+Also: `replaceWith`, `urlFor`, `isActive`, `recognize`, `currentURL`, `currentRouteName`,
+`on('routeWillChange' | 'routeDidChange', fn)` (A3 tracks page views in the
+`ApplicationRoute` constructor). Full API: `ember-core` →
+`reference/03-router-service-complete-api.md`.

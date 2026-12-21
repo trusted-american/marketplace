@@ -1,114 +1,64 @@
 ## Parsing
 
-### From Various Input Types
+### From various input types
 
 ```ts
 import dayjs from 'dayjs';
 
-// Current date/time
-dayjs();
-
-// From ISO 8601 string (most common in A3)
-dayjs('2024-03-15');
-dayjs('2024-03-15T10:30:00.000Z');
-dayjs('2024-03-15T10:30:00-05:00');
-
-// From JavaScript Date object
-dayjs(new Date());
-dayjs(new Date(2024, 2, 15)); // March 15, 2024
-
-// From Unix timestamp (milliseconds)
-dayjs(1710489600000);
-
-// From Unix timestamp (seconds) — requires unix plugin or multiply
-dayjs.unix(1710489600);
-
-// From another Day.js instance (clone)
-const original = dayjs('2024-03-15');
-const clone = dayjs(original);
-
-// From object (requires objectSupport plugin)
-dayjs({ year: 2024, month: 2, day: 15 }); // month is 0-indexed
+dayjs(); // now
+dayjs('2024-03-15'); // ISO date string (parsed as LOCAL midnight)
+dayjs('2024-03-15T10:30:00.000Z'); // ISO with offset
+dayjs(new Date()); // JS Date (what A3 model attrs give you)
+dayjs(1710489600000); // Unix ms
+dayjs.unix(1710489600); // Unix seconds (core, no plugin)
+dayjs(dayjs('2024-03-15')); // clone
 ```
 
-### Parsing with Custom Format
+Parsing with a custom format string (`dayjs('15-03-2024', 'DD-MM-YYYY')`) needs the
+`customParseFormat` plugin, which A3 does **not** extend anywhere. If you need it, extend it
+in your file (see SKILL.md). For imported spreadsheet dates, read how
+`app/utils/enrollment-log.ts` (`enrollmentLogDate`) parses them before adding a new parser.
 
-Requires `customParseFormat` plugin (used in A3):
+### What A3 hands you
 
-```ts
-import dayjs from 'dayjs';
-import customParseFormat from 'dayjs/plugin/customParseFormat';
-dayjs.extend(customParseFormat);
+- **Ember models:** `@attr('null-timestamp')` / `timestamp` attrs are already `Date`s. The
+  transforms in `app/transforms/` convert Firestore `Timestamp`s on deserialize. Use
+  `dayjs(model.createdAt)` directly.
+- **Cloud Functions:** documents read with the Admin SDK hold `Timestamp`s. Convert with
+  `.toDate()` first:
 
-dayjs('15-03-2024', 'DD-MM-YYYY');
-dayjs('March 15, 2024', 'MMMM D, YYYY');
-dayjs('3/15/24', 'M/D/YY');
-dayjs('10:30 AM', 'h:mm A');
-dayjs('2024-03-15 10:30', 'YYYY-MM-DD HH:mm');
-```
-
-### Parsing Firestore Timestamps (Critical A3 Pattern)
-
-Firestore stores dates as `Timestamp` objects with `seconds` and `nanoseconds` fields. These
-must be converted before passing to Day.js:
-
-```ts
-import dayjs from 'dayjs';
-
-// Firestore Timestamp has .toDate() method (frontend with Ember Cloud Firestore)
-const firestoreTimestamp = record.createdAt; // Firestore Timestamp
-const date = dayjs(firestoreTimestamp.toDate());
-
-// In Cloud Functions, Firestore Timestamp from admin SDK
-import { Timestamp } from 'firebase-admin/firestore';
-
-function parseFirestoreDate(timestamp: Timestamp): dayjs.Dayjs {
-  return dayjs(timestamp.toDate());
-}
-
-// Sometimes Firestore returns plain objects (e.g., from REST API or serialized)
-// { seconds: 1710489600, nanoseconds: 0 }
-function parseTimestampObject(ts: { seconds: number; nanoseconds: number }): dayjs.Dayjs {
-  return dayjs(new Date(ts.seconds * 1000));
-}
-```
-
-**Common A3 pattern for safe date parsing:**
-```ts
-function safeParseDate(value: unknown): dayjs.Dayjs | null {
-  if (!value) return null;
-
-  // Firestore Timestamp
-  if (typeof value === 'object' && 'toDate' in (value as object)) {
-    return dayjs((value as { toDate(): Date }).toDate());
+  ```ts
+  if (license.effectiveAt && dayjs().isBefore(license.effectiveAt.toDate())) {
+    // …
   }
+  ```
 
-  // Plain timestamp object
-  if (typeof value === 'object' && 'seconds' in (value as object)) {
-    return dayjs(new Date((value as { seconds: number }).seconds * 1000));
-  }
-
-  // String or Date
-  const parsed = dayjs(value as string | Date);
-  return parsed.isValid() ? parsed : null;
-}
-```
+  (`functions/src/utils/license-status.ts`)
 
 ### Validation
 
 ```ts
-dayjs('2024-03-15').isValid();         // true
-dayjs('not a date').isValid();          // false
-dayjs('2024-02-30').isValid();          // false (Feb 30 doesn't exist)
-dayjs(null).isValid();                  // false
-dayjs(undefined).isValid();             // false
-dayjs('').isValid();                    // false
+dayjs('2024-03-15').isValid(); // true
+dayjs('not a date').isValid(); // false
+dayjs(null).isValid(); // false
+dayjs(undefined).isValid(); // true — undefined means "now"!
 ```
 
-**Always validate in A3 before formatting:**
+Check for nullish values **before** calling `dayjs(value)`: `dayjs(undefined)` is the
+current time, not an invalid date. Formatting an invalid date returns the string
+`"Invalid Date"`.
+
+### Getters
+
 ```ts
-const date = dayjs(record.hireDate?.toDate());
-const display = date.isValid() ? date.format('MMM D, YYYY') : 'N/A';
+const d = dayjs('2024-03-15T10:30:45.123');
+d.year(); // 2024
+d.month(); // 2 (0-indexed: March = 2)
+d.date(); // 15 (day of month)
+d.day(); // 5 (day of week, 0 = Sunday)
+d.hour(); // 10
+d.toDate(); // JS Date
+d.valueOf(); // ms since epoch
+d.unix(); // seconds since epoch
+d.toISOString();
 ```
-
----
